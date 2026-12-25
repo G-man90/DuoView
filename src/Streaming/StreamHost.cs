@@ -13,12 +13,10 @@ namespace DuoView.Streaming;
 /// </summary>
 internal sealed class StreamHost : IDisposable
 {
-    private const int MinPackets = 100;
-
     private readonly DisplaySession _display;
     private readonly System.Threading.Timer _statsTimer, _absence;
     private readonly SemaphoreSlim _offers = new(1);
-    private readonly Lock _gate = new();
+    private readonly Lock _gate = new(), _choosing = new();
     private ViewerConnection? _viewer;
     private VideoPipeline? _pipeline;
     private CursorTracker? _cursor;
@@ -26,6 +24,9 @@ internal sealed class StreamHost : IDisposable
     private TouchInput? _touch;
     private StreamSettings _settings;
     private BitrateControl _bitrate;
+    private readonly UsageMeter _meter = new();
+    private VideoStats _video;
+    private NetworkUsage? _network;
     private string? _page;
     private bool _soundOnViewer, _enabled = true, _touchEnabled = true;
     private bool _disposed;
@@ -43,15 +44,46 @@ internal sealed class StreamHost : IDisposable
         get { lock (_gate) return _settings; }
         set
         {
+            // One at a time, or quick changes could leave the monitor on an earlier choice.
+            lock (_choosing)
+            {
+                lock (_gate)
+                {
+                    if (_settings == value) return;
+                    _settings = value;
+                    _bitrate = new BitrateControl(value.MaxRate);
+                    _pipeline?.Change(_bitrate.Current);
+                }
+                Changed?.Invoke();
+                _display.SetMaxPixels(value.MaxPixels);
+            }
+        }
+    }
+
+    /// <summary>Applies a choice and keeps it for the next run.</summary>
+    public void Choose(Func<StreamSettings, StreamSettings> change)
+    {
+        lock (_choosing)
+        {
+            var settings = change(Settings);
+            settings.Save();
+            Settings = settings;
+        }
+    }
+
+    public Usage Usage
+    {
+        get
+        {
             lock (_gate)
             {
-                if (_settings == value) return;
-                _settings = value;
-                _bitrate = new BitrateControl(value.MaxRate);
-                _pipeline?.Change(_bitrate.Current);
+                var stream = _pipeline is null ? null : new StreamUsage(
+                    _video.Width, _video.Height, Math.Round(_meter.Fps, 1), Math.Round(_meter.Mbps, 1),
+                    Math.Round(_bitrate.Current.Bitrate / 1e6, 1));
+                var network = _network is null ? null : new NetworkUsage(
+                    Math.Round(_network.RoundTripMs), Math.Round(_network.LossPercent, 1));
+                return new Usage(Math.Round(_meter.CpuPercent, 1), Environment.WorkingSet >> 20, stream, network);
             }
-            _display.SetMaxPixels(value.MaxPixels);
-            Changed?.Invoke();
         }
     }
 
@@ -113,7 +145,7 @@ internal sealed class StreamHost : IDisposable
         (_display, _settings, _bitrate) = (display, settings, new BitrateControl(settings.MaxRate));
         _display.SetMaxPixels(settings.MaxPixels);
         _display.Disconnected += CloseViewer;
-        _statsTimer = new System.Threading.Timer(_ => SendStats(), null, 1000, 1000);
+        _statsTimer = new System.Threading.Timer(_ => { SendStats(); Measure(); }, null, 1000, 1000);
         _absence = new System.Threading.Timer(_ => { if (!IsStreaming) _display.Disconnect(); });
     }
 
@@ -205,31 +237,20 @@ internal sealed class StreamHost : IDisposable
         else _touch?.Handle(message);
     }
 
-    /// <summary>The viewer answers each stats message with how the network did, as {at, lost, received}.</summary>
     private void OnReport(ViewerConnection viewer, string message)
     {
-        double loss, delay;
-        try
-        {
-            using var json = JsonDocument.Parse(message);
-            var report = json.RootElement;
-            var lost = Math.Max(0, report.GetProperty("lost").GetDouble());
-            var packets = lost + report.GetProperty("received").GetDouble();
-            // A still picture sends so little that one lost packet says nothing about the network.
-            loss = packets < MinPackets ? 0 : lost / packets;
-            delay = Stopwatch.GetElapsedTime(report.GetProperty("at").GetInt64()).TotalMilliseconds;
-        }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-        {
-            return;
-        }
-
+        if (ViewerReport.Parse(message) is not { } report) return;
+        double encodeMs;
+        int taskbarTouches;
         lock (_gate)
         {
             if (viewer != _viewer || _pipeline is null) return;
-            _bitrate.Report(loss, delay);
+            _network = new NetworkUsage(report.RoundTripMs, report.LossPercent);
+            _bitrate.Report(report.Loss, report.RoundTripMs);
             _pipeline.Change(_bitrate.Current);
+            (encodeMs, taskbarTouches) = (_video.EncodeMs, _touch?.TakeTaskbarTouches() ?? 0);
         }
+        PerformanceLog.Add(Settings, Usage, report, encodeMs, taskbarTouches);
     }
 
     private void UpdateSound()
@@ -263,12 +284,18 @@ internal sealed class StreamHost : IDisposable
             png = Convert.ToBase64String(shape.Png)
         }));
 
+    private void Measure()
+    {
+        lock (_gate) _meter.Sample();
+    }
+
     private void SendStats()
     {
         lock (_gate)
         {
             if (_pipeline is null || _viewer is null) return;
-            var stats = _pipeline.TakeStats();
+            var stats = _video = _pipeline.TakeStats();
+            _meter.Add(stats.Frames, stats.Bytes);
             _viewer.SendControl(JsonSerializer.Serialize(new
             {
                 type = "stats",
@@ -291,6 +318,7 @@ internal sealed class StreamHost : IDisposable
         {
             (pipeline, _pipeline) = (_pipeline, null);
             (cursor, _cursor) = (_cursor, null);
+            _network = null;
             UpdateTouch();
             UpdateSound();
             if (pipeline is not null && !_disposed) _absence.Change(Linger, Timeout.InfiniteTimeSpan);

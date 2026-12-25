@@ -9,7 +9,7 @@ internal delegate void EncodedFrameHandler(ReadOnlySpan<byte> data, TimeSpan tim
 /// <summary>How much to send.</summary>
 internal sealed record Rate(int Fps, int Bitrate);
 
-internal readonly record struct VideoStats(int Frames, double EncodeMs, string Encoder, int Width, int Height);
+internal readonly record struct VideoStats(int Frames, long Bytes, double EncodeMs, string Encoder, int Width, int Height);
 
 /// <summary>
 /// Captures, converts and encodes on one thread, one frame at a time. Because
@@ -50,7 +50,7 @@ internal sealed class VideoPipeline : IDisposable
         lock (_statsGate)
         {
             var result = _stats with { EncodeMs = _stats.Frames == 0 ? 0 : _encodeTotal / _stats.Frames };
-            _stats = _stats with { Frames = 0 };
+            _stats = _stats with { Frames = 0, Bytes = 0 };
             _encodeTotal = 0;
             return result;
         }
@@ -84,7 +84,7 @@ internal sealed class VideoPipeline : IDisposable
         using var pacer = new FramePacer(rate.Fps);
 
         lock (_statsGate)
-            _stats = new VideoStats(0, 0, encoder.Name, capture.Width, capture.Height);
+            _stats = new VideoStats(0, 0, 0, encoder.Name, capture.Width, capture.Height);
 
         _keyframeRequested = true;
         var hasImage = false;
@@ -121,10 +121,11 @@ internal sealed class VideoPipeline : IDisposable
             var data = encoder.Encode(converter.Image, time, keyframe);
             if (data.IsEmpty) continue;
             _send(data, time);
+            var bytes = data.Length;
 
             lock (_statsGate)
             {
-                _stats = _stats with { Frames = _stats.Frames + 1 };
+                _stats = _stats with { Frames = _stats.Frames + 1, Bytes = _stats.Bytes + bytes };
                 _encodeTotal += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             }
         }

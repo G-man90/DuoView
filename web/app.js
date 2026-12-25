@@ -22,7 +22,8 @@ let menuTimer = 0;
 let menuShown = false;
 let control = null;
 let wakeLock = null;
-let wantFull = false;
+// From the Home Screen, only full screen hides the iPad's status bar.
+let wantFull = Boolean(onHomeScreen) && localStorage.getItem('full') !== 'off';
 let host = {};
 let previous = null;
 let lastHeard = 0;
@@ -328,17 +329,24 @@ async function measure(channel) {
   if (previous) {
     const seconds = (inbound.timestamp - previous.timestamp) / 1000;
     const delta = (name) => (inbound[name] || 0) - (previous[name] || 0);
-    if (channel.readyState === 'open') {
-      channel.send(JSON.stringify({ at, lost: delta('packetsLost'), received: delta('packetsReceived') }));
-    }
     const average = (total, count) => (delta(count) > 0 ? delta(total) / delta(count) * 1000 : 0);
     const buffer = average('jitterBufferDelay', 'jitterBufferEmittedCount');
     const decode = average('totalDecodeTime', 'framesDecoded');
     const latency = (host.encodeMs || 0) + roundTrip / 2 + buffer + decode;
+    const fps = delta('framesDecoded') / seconds;
+
+    if (channel.readyState === 'open') {
+      channel.send(JSON.stringify({
+        at, lost: delta('packetsLost'), received: delta('packetsReceived'),
+        fps, latency, dropped: delta('framesDropped'),
+        edgeDowns: edge.down, edgeUps: edge.up, edgeCancels: edge.cancel
+      }));
+      Object.assign(edge, { down: 0, up: 0, cancel: 0 });
+    }
 
     if (!$('stats').hidden) $('stats').textContent = [
       `${video.videoWidth} x ${video.videoHeight}`,
-      `${(delta('framesDecoded') / seconds).toFixed(0)} FPS`,
+      `${fps.toFixed(0)} FPS`,
       `${(delta('bytesReceived') * 8 / seconds / 1e6).toFixed(1)} of ${host.maxMbps} Mbps`,
       `~${latency.toFixed(0)} ms latency`,
       `  encode ${(host.encodeMs || 0).toFixed(0)}  network ${(roundTrip / 2).toFixed(0)}  buffer ${buffer.toFixed(0)}  decode ${decode.toFixed(0)}`,
@@ -404,6 +412,7 @@ $('start').addEventListener('click', () => {
 $('full').addEventListener('click', () => {
   setMenu(false);
   wantFull = !isFull();
+  localStorage.setItem('full', wantFull ? 'on' : 'off');
   if (wantFull) enterFull();
   else (document.exitFullscreen || document.webkitExitFullscreen).call(document);
 });
@@ -452,5 +461,6 @@ window.addEventListener('online', resume);
 window.addEventListener('hashchange', () => location.reload());
 setInterval(checkConnection, 1000);
 
-$('full').hidden = $('open-guide').hidden = Boolean(onHomeScreen);
+$('open-guide').hidden = Boolean(onHomeScreen);
+$('full').hidden = !(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 openPage();

@@ -76,12 +76,7 @@ internal sealed class TrayApp : ApplicationContext
         var menu = new ToolStripMenuItem(name);
         foreach (var (text, value) in choices)
         {
-            var item = new ToolStripMenuItem(text, null, (_, _) => Task.Run(() =>
-            {
-                var settings = pick(_stream.Settings, value);
-                settings.Save();
-                _stream.Settings = settings;
-            }));
+            var item = new ToolStripMenuItem(text, null, (_, _) => Task.Run(() => _stream.Choose(s => pick(s, value))));
             menu.DropDownOpening += (_, _) => item.Checked = Equals(current(_stream.Settings), value);
             menu.DropDownItems.Add(item);
         }
@@ -111,7 +106,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_server.Port == 0) return;
         if (_window is null)
         {
-            _window = new ConnectWindow(_server, _stream, _pairing, _hotspot, _picture);
+            _window = new ConnectWindow(_server, _stream, _pairing, _hotspot, ForgetDevices, _picture);
             _window.FormClosed += (_, _) => _window = null;
             _window.Show();
         }
@@ -127,7 +122,7 @@ internal sealed class TrayApp : ApplicationContext
         var streaming = _stream.IsStreaming;
         if (streaming == _streaming) return;
         _streaming = streaming;
-        if (streaming) _window?.Close();
+        if (streaming && _window is { ShowsSettings: false }) _window.Close();
 
         // As with a video, the laptop's screens stay on while the iPad shows one.
         SetThreadExecutionState(Continuous | (streaming ? SystemRequired | DisplayRequired : 0));

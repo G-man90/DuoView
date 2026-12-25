@@ -20,6 +20,7 @@ internal sealed class TouchInput : IDisposable
     private readonly System.Threading.Timer _hold;
     private readonly nint _device;
     private bool _disposed;
+    private int _taskbarTouches;
 
     private sealed class Finger(uint slot)
     {
@@ -68,6 +69,7 @@ internal sealed class TouchInput : IDisposable
         {
             if (kind != "down" || _fingers.Count == MaxFingers) return;
             var slot = Enumerable.Range(0, MaxFingers).First(n => _fingers.Values.All(f => f.Slot != n));
+            if (IsTaskbar(position)) _taskbarTouches++;
             _fingers[id] = new Finger((uint)slot) { Position = position, Flags = Down | InRange | InContact };
             return;
         }
@@ -83,6 +85,26 @@ internal sealed class TouchInput : IDisposable
     {
         lock (_gate)
             if (!_disposed) Send();
+    }
+
+    /// <summary>Touches that began on a taskbar with nothing in front of it, since the previous call.</summary>
+    public int TakeTaskbarTouches()
+    {
+        lock (_gate)
+        {
+            var count = _taskbarTouches;
+            _taskbarTouches = 0;
+            return count;
+        }
+    }
+
+    private static bool IsTaskbar(Point position)
+    {
+        const uint root = 2;
+        position.Offset(SystemInformation.VirtualScreen.Location);
+        var name = new char[32];
+        var length = GetClassNameW(GetAncestor(WindowFromPoint(position), root), name, name.Length);
+        return new string(name, 0, length) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
     }
 
     /// <summary>Every finger on the screen has to be in each update.</summary>
@@ -148,6 +170,15 @@ internal sealed class TouchInput : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool InjectSyntheticPointerInput(nint device, [In] Contact[] contacts, uint count);
+
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(Point point);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint window, [Out] char[] name, int size);
 
     [DllImport("user32.dll")]
     private static extern void DestroySyntheticPointerDevice(nint device);

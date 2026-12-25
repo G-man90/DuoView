@@ -52,8 +52,9 @@ If Windows Firewall asks about DuoView, allow it, or the iPad cannot reach it.
 
 In Safari, swiping down leaves full screen. Safari has no setting for this, so
 DuoView goes back to full screen at your next touch. Opened from a Home Screen
-icon, DuoView has no Safari around it and nothing to swipe away. **Add icon**
-shows the steps, which include trusting the laptop's certificate on the iPad.
+icon, DuoView has no Safari around it, and your first touch asks for full screen
+to hide the iPad's status bar. **Full screen** in the menu turns that off, and
+DuoView remembers it. **Add icon** shows the steps, which include trusting the laptop's certificate on the iPad.
 The icon keeps the address it was made with. The hotspot's address stays the
 same, while a Wi-Fi address can change.
 
@@ -99,7 +100,8 @@ sound: [docs/control.md](docs/control.md).
 
 ## Picture settings
 
-Right-click the tray icon. Choices apply at once and are remembered.
+Open **Settings** in the DuoView window, which also shows what DuoView is using, or
+right-click the tray icon. Choices apply at once and are remembered.
 
 | Setting | Choices |
 |---|---|
@@ -110,6 +112,11 @@ Right-click the tray icon. Choices apply at once and are remembered.
 Quality is a ceiling. When the network loses data or falls behind, DuoView sends
 less, then fewer frames below 4 Mbps, and climbs back once it is clear. **Stats**
 on the iPad shows the current limit.
+
+DuoView keeps one line of numbers a second in `%LOCALAPPDATA%\DuoView\performance.csv`
+while an iPad is connected: the choices above, FPS, delay, data lost, processor
+and memory use, and how many touches began along the bottom edge. It stays on the
+laptop, never holds what is on the screen, and stops growing at about 4 MB.
 
 ## Performance
 

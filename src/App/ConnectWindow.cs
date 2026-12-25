@@ -5,7 +5,7 @@ using DuoView.Streaming;
 
 namespace DuoView.App;
 
-/// <summary>Shows the code the iPad scans and where sound plays.</summary>
+/// <summary>Shows the code the iPad scans, where sound plays and the settings page.</summary>
 internal sealed class ConnectWindow : Form
 {
     private const int TextWidth = 268;
@@ -34,9 +34,13 @@ internal sealed class ConnectWindow : Form
     private readonly Label _touchLabel = NewLabel(Theme.Text(9.5f), Theme.Ink);
     private readonly ChoiceBar _touch = new("Touch from the iPad", "On", "Off") { Size = new Size(TextWidth, 36) };
 
+    private readonly SettingsPage _settings;
+
     private bool _useHotspot, _joined;
 
-    public ConnectWindow(WebServer server, StreamHost stream, Pairing pairing, SoftApHost hotspot, Icon icon)
+    public bool ShowsSettings => _settings.Visible;
+
+    public ConnectWindow(WebServer server, StreamHost stream, Pairing pairing, SoftApHost hotspot, Action forgetDevices, Icon icon)
     {
         (_server, _stream, _pairing, _hotspot, _ui) = (server, stream, pairing, hotspot, SynchronizationContext.Current!);
         _useHotspot = hotspot.State is SoftApState.Running or SoftApState.Starting;
@@ -65,10 +69,29 @@ internal sealed class ConnectWindow : Form
         var bottom = NewColumn(new Rectangle(24, 308, TextWidth + 8, 66));
         var soundLabel = NewLabel(Theme.Text(9.5f), Theme.Ink);
         soundLabel.Text = "Play sound on";
-        soundLabel.Margin = new Padding(0, 0, 0, 6);
+        var settings = new LinkLabel
+        {
+            Text = "Settings",
+            TextAlign = ContentAlignment.TopRight,
+            Bounds = new Rectangle(TextWidth - 90, 0, 90, 22),
+            LinkColor = Theme.Lagoon
+        };
+        var soundRow = new Panel { Size = new Size(TextWidth, 24), Margin = Padding.Empty };
+        soundRow.Controls.AddRange([soundLabel, settings]);
         _sound.Margin = Padding.Empty;
-        bottom.Controls.AddRange([soundLabel, _sound]);
-        Controls.AddRange([top, bottom, _tablet]);
+        bottom.Controls.AddRange([soundRow, _sound]);
+
+        _settings = new SettingsPage(stream, pairing, forgetDevices) { Size = ClientSize, Visible = false };
+        Controls.AddRange([top, bottom, _tablet, _settings]);
+
+        void ShowSettings(bool show)
+        {
+            _settings.Visible = show;
+            top.Visible = bottom.Visible = _tablet.Visible = !show;
+            ShowState();
+        }
+        settings.LinkClicked += (_, _) => ShowSettings(true);
+        _settings.Closed += () => ShowSettings(false);
 
         _network.Picked += UseHotspot;
         _step.Picked += step => { _joined = step == 1; ShowState(); };
@@ -124,6 +147,7 @@ internal sealed class ConnectWindow : Form
         _touch.Show(_stream.TouchEnabled ? 0 : 1);
         _sound.Show(_stream.SoundOnViewer ? 1 : 0);
         _note.Text = "";
+        _settings.ShowState();
 
         if (streaming)
         {

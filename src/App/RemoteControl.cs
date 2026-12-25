@@ -1,5 +1,6 @@
 using System.IO.Pipes;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using DuoView.Streaming;
 
 namespace DuoView.App;
@@ -11,6 +12,12 @@ namespace DuoView.App;
 internal sealed class RemoteControl(StreamHost stream, Action open, Action quit) : IDisposable
 {
     public const string PipeName = "DuoView.Command";
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
 
     private readonly CancellationTokenSource _stop = new();
 
@@ -31,7 +38,13 @@ internal sealed class RemoteControl(StreamHost stream, Action open, Action quit)
         }
     }
 
-    public void Start() => _ = Task.Run(async () =>
+    /// <summary>Two listeners, so a client never finds the pipe missing while another connects.</summary>
+    public void Start()
+    {
+        for (var i = 0; i < 2; i++) _ = Task.Run(ListenAsync);
+    }
+
+    private async Task ListenAsync()
     {
         while (!_stop.IsCancellationRequested)
         {
@@ -60,7 +73,7 @@ internal sealed class RemoteControl(StreamHost stream, Action open, Action quit)
                 await Task.Delay(250);
             }
         }
-    });
+    }
 
     private async Task ServeAsync(NamedPipeServerStream pipe)
     {
@@ -71,12 +84,12 @@ internal sealed class RemoteControl(StreamHost stream, Action open, Action quit)
         var watching = false;
         var last = "";
 
-        async Task WriteAsync(bool always, string? error = null)
+        async Task WriteAsync(bool always, string? error = null, bool usage = false)
         {
             await turn.WaitAsync();
             try
             {
-                var state = Describe(error);
+                var state = Describe(error, usage);
                 if (!always && state == last) return;
                 last = state;
                 await writer.WriteLineAsync(state);
@@ -96,15 +109,24 @@ internal sealed class RemoteControl(StreamHost stream, Action open, Action quit)
         {
             while (await reader.ReadLineAsync(_stop.Token) is { } command)
             {
-                var known = true;
+                var (known, usage) = (true, false);
                 switch (command.Trim())
                 {
                     case "status": break;
+                    case "usage": usage = true; break;
                     case "open": open(); break;
                     case "sound laptop": stream.SoundOnViewer = false; break;
                     case "sound viewer": stream.SoundOnViewer = true; break;
                     case "touch on": stream.TouchEnabled = true; break;
                     case "touch off": stream.TouchEnabled = false; break;
+                    case "resolution large": stream.Choose(s => s with { Resolution = Resolution.LargeText }); break;
+                    case "resolution balanced": stream.Choose(s => s with { Resolution = Resolution.Balanced }); break;
+                    case "resolution sharp": stream.Choose(s => s with { Resolution = Resolution.Sharp }); break;
+                    case "quality low": stream.Choose(s => s with { Quality = Quality.Low }); break;
+                    case "quality standard": stream.Choose(s => s with { Quality = Quality.Standard }); break;
+                    case "quality high": stream.Choose(s => s with { Quality = Quality.High }); break;
+                    case "fps 30": stream.Choose(s => s with { Fps = 30 }); break;
+                    case "fps 60": stream.Choose(s => s with { Fps = 60 }); break;
                     case "connect": stream.Enabled = true; break;
                     case "disconnect": stream.Enabled = false; break;
                     case "watch" when !watching:
@@ -117,7 +139,7 @@ internal sealed class RemoteControl(StreamHost stream, Action open, Action quit)
                         return;
                     default: known = false; break;
                 }
-                await WriteAsync(always: true, known ? null : "unknown command");
+                await WriteAsync(always: true, known ? null : "unknown command", usage);
             }
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException)
@@ -129,17 +151,22 @@ internal sealed class RemoteControl(StreamHost stream, Action open, Action quit)
         }
     }
 
-    private string Describe(string? error)
+    private string Describe(string? error, bool usage)
     {
+        var settings = stream.Settings;
         var state = new Dictionary<string, object>
         {
             ["version"] = 1,
             ["state"] = !stream.Enabled ? "off" : stream.IsStreaming ? "streaming" : "waiting",
             ["soundOnViewer"] = stream.SoundOnViewer,
-            ["touch"] = stream.TouchEnabled
+            ["touch"] = stream.TouchEnabled,
+            ["resolution"] = settings.Resolution == Resolution.LargeText ? "large" : settings.Resolution,
+            ["quality"] = settings.Quality,
+            ["fps"] = settings.Fps
         };
+        if (usage) state["usage"] = stream.Usage;
         if (error is not null) state["error"] = error;
-        return JsonSerializer.Serialize(state);
+        return JsonSerializer.Serialize(state, Json);
     }
 
     public void Dispose() => _stop.Cancel();

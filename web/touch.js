@@ -3,6 +3,11 @@
 const EDGE = 48;
 const STILL = 12;
 
+/** Touches that began along the bottom, as iPadOS reported them, until the page reports them on. */
+const edge = { down: 0, up: 0, cancel: 0 };
+
+const isEdge = (point) => point.y > innerHeight - EDGE;
+
 /**
  * Reports every finger on the surface, so Windows can treat them as its own.
  * Calls send([[finger, 'down' | 'move' | 'up' | 'cancel', point], ...]).
@@ -29,6 +34,7 @@ function watchTouches(surface, send) {
     const point = { x: event.clientX, y: event.clientY };
     fingers.set(event.pointerId, point);
     starts.set(event.pointerId, point);
+    if (isEdge(point)) edge.down++;
     flush([event.pointerId, 'down', point]);
   });
 
@@ -42,12 +48,13 @@ function watchTouches(surface, send) {
   /** iPadOS cancels taps along the bottom, where its dock and the Windows taskbar both are. */
   function isEdgeTap(id, point) {
     const start = starts.get(id);
-    return start.y > innerHeight - EDGE && Math.hypot(point.x - start.x, point.y - start.y) < STILL;
+    return isEdge(start) && Math.hypot(point.x - start.x, point.y - start.y) < STILL;
   }
 
   const lift = (kind) => (event) => {
     const point = fingers.get(event.pointerId);
     if (!point) return;
+    if (isEdge(starts.get(event.pointerId))) edge[kind]++;
     flush([event.pointerId, kind === 'cancel' && isEdgeTap(event.pointerId, point) ? 'up' : kind, point]);
     fingers.delete(event.pointerId);
     starts.delete(event.pointerId);
