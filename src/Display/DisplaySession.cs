@@ -13,9 +13,9 @@ internal sealed class DisplaySession(IVirtualDisplayDriver driver) : IDisposable
     public Size ClientScreen { get; set; } = new(2224, 1668);
     public long MaxPixels { get; set; } = 1_900_000;
 
-    public string? DeviceName => _monitor?.DeviceName;
+    public bool IsDriverInstalled => driver.IsInstalled;
 
-    public event Action? Lost;
+    public string? DeviceName => _monitor?.DeviceName;
 
     /// <summary>Raised whenever the monitor goes away, whatever the reason.</summary>
     public event Action? Disconnected;
@@ -31,7 +31,7 @@ internal sealed class DisplaySession(IVirtualDisplayDriver driver) : IDisposable
             try
             {
                 var mode = Arrange(monitor);
-                monitor.Lost += OnLost;
+                monitor.Lost += Disconnect;
                 _monitor = monitor;
                 return mode;
             }
@@ -86,12 +86,6 @@ internal sealed class DisplaySession(IVirtualDisplayDriver driver) : IDisposable
         if (monitor is null) return;
         Disconnected?.Invoke();
         monitor.Dispose();
-    }
-
-    private void OnLost()
-    {
-        Disconnect();
-        Lost?.Invoke();
     }
 
     public void Dispose()

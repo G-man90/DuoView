@@ -5,7 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
   <title>DuoView</title>
-  <link rel="icon" href="data:,">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DuoView">
+  <link rel="icon" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,7 +21,7 @@
   <main id="panel">
     <h1>DuoView</h1>
     <p id="message" role="status">Ready to connect to your laptop.</p>
-    <button id="start">Start</button>
+    <button id="start" hidden>Start</button>
   </main>
   <div id="dock" hidden>
     <button id="menu" aria-label="DuoView menu" aria-expanded="false" aria-controls="tools">
@@ -27,10 +32,26 @@
     </button>
     <nav id="tools" hidden>
       <button id="toggle-sound">Sound: laptop</button>
+      <button id="toggle-touch">Touch: on</button>
       <button id="full">Full screen</button>
+      <button id="open-guide">Add icon</button>
       <button id="toggle-stats">Stats</button>
     </nav>
   </div>
+  <section id="guide" aria-labelledby="guide-title" hidden>
+    <h2 id="guide-title">Open DuoView like an app</h2>
+    <p>With an icon on your Home Screen, DuoView always fills the screen and swiping down cannot close it.
+      The "not private" warning goes away too.</p>
+    <ol>
+      <li><a href="duoview.cer">Download the certificate</a> your laptop made, and tap Allow.</li>
+      <li>Open the Settings app, tap Profile Downloaded, then Install.</li>
+      <li>In Settings, go to General, About, Certificate Trust Settings and turn on DuoView.</li>
+      <li>Come back to this page in Safari, tap Share, then Add to Home Screen.</li>
+    </ol>
+    <p>The icon opens the address you are using now. To use it at school, add it while the iPad is on the
+      laptop's hotspot, because that address never changes.</p>
+    <button id="close-guide">Close</button>
+  </section>
   <script src="touch.js"></script>
   <script src="app.js"></script>
 </body>

@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 
+using DuoView.Storage;
+
 namespace DuoView.Audio;
 
 /// <summary>
@@ -9,8 +11,7 @@ namespace DuoView.Audio;
 /// </summary>
 internal sealed class SpeakerMute : IDisposable
 {
-    private static readonly string Note = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DuoView", "muted.txt");
+    private static readonly string Note = AppFolder.PathOf("muted.txt");
 
     private readonly MMDevice _speakers;
     private volatile bool _unmuted;

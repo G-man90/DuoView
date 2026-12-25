@@ -12,6 +12,7 @@ internal sealed class ConnectWindow : Form
 
     private readonly WebServer _server;
     private readonly StreamHost _stream;
+    private readonly Pairing _pairing;
     private readonly SoftApHost _hotspot;
     private readonly SynchronizationContext _ui;
 
@@ -30,11 +31,14 @@ internal sealed class ConnectWindow : Form
     };
     private readonly ChoiceBar _sound = new("Play sound on", "Laptop", "Second screen") { Size = new Size(TextWidth, 36) };
 
+    private readonly Label _touchLabel = NewLabel(Theme.Text(9.5f), Theme.Ink);
+    private readonly ChoiceBar _touch = new("Touch from the iPad", "On", "Off") { Size = new Size(TextWidth, 36) };
+
     private bool _useHotspot, _joined;
 
-    public ConnectWindow(WebServer server, StreamHost stream, SoftApHost hotspot, Icon icon)
+    public ConnectWindow(WebServer server, StreamHost stream, Pairing pairing, SoftApHost hotspot, Icon icon)
     {
-        (_server, _stream, _hotspot, _ui) = (server, stream, hotspot, SynchronizationContext.Current!);
+        (_server, _stream, _pairing, _hotspot, _ui) = (server, stream, pairing, hotspot, SynchronizationContext.Current!);
         _useHotspot = hotspot.State is SoftApState.Running or SoftApState.Starting;
         _joined = hotspot.HasDevices;
 
@@ -53,8 +57,10 @@ internal sealed class ConnectWindow : Form
         var top = NewColumn(new Rectangle(24, 20, TextWidth + 8, 280));
         _title.Margin = new Padding(0, 0, 0, 12);
         _network.Margin = new Padding(0, 0, 0, 8);
+        _touchLabel.Text = "Touch from the iPad";
+        _touchLabel.Margin = new Padding(0, 14, 0, 6);
         _step.Margin = new Padding(0, 0, 0, 10);
-        top.Controls.AddRange([_title, _network, _step, _instructions, _fix, _note]);
+        top.Controls.AddRange([_title, _network, _step, _instructions, _fix, _note, _touchLabel, _touch]);
 
         var bottom = NewColumn(new Rectangle(24, 308, TextWidth + 8, 66));
         var soundLabel = NewLabel(Theme.Text(9.5f), Theme.Ink);
@@ -67,10 +73,11 @@ internal sealed class ConnectWindow : Form
         _network.Picked += UseHotspot;
         _step.Picked += step => { _joined = step == 1; ShowState(); };
         _sound.Picked += choice => _stream.SoundOnViewer = choice == 1;
+        _touch.Picked += choice => _stream.TouchEnabled = choice == 0;
         _fix.LinkClicked += (_, _) => Open(_hotspot.FixUri);
         _hotspot.Changed += OnHotspotChanged;
-        _stream.StreamingChanged += OnStreamingChanged;
-        _stream.SoundChanged += RefreshSoon;
+        _stream.Changed += RefreshSoon;
+        _pairing.Changed += RefreshSoon;
         NetworkChange.NetworkAddressChanged += OnAddressChanged;
 
         ShowState();
@@ -83,7 +90,10 @@ internal sealed class ConnectWindow : Form
         _joined = false;
         if (!_useHotspot) _hotspot.Stop();
         else if (_hotspot.State is SoftApState.Stopped or SoftApState.Failed)
-            _hotspot.Start(Secrets.Ssid(), Secrets.Passphrase());
+        {
+            var (ssid, passphrase) = Secrets.Hotspot();
+            _hotspot.Start(ssid, passphrase);
+        }
         ShowState();
     }
 
@@ -93,8 +103,6 @@ internal sealed class ConnectWindow : Form
         if (_hotspot.HasDevices) _joined = true;
         ShowState();
     }, null);
-
-    private void OnStreamingChanged(bool streaming) => RefreshSoon();
 
     private void OnAddressChanged(object? sender, EventArgs e) => RefreshSoon();
 
@@ -112,13 +120,15 @@ internal sealed class ConnectWindow : Form
         _step.Show(_joined ? 1 : 0);
         _fix.Visible = !streaming && _useHotspot && _hotspot is { State: SoftApState.Failed, FixUri: not null };
         _fix.Text = _hotspot.FixLabel;
+        _touchLabel.Visible = _touch.Visible = streaming;
+        _touch.Show(_stream.TouchEnabled ? 0 : 1);
         _sound.Show(_stream.SoundOnViewer ? 1 : 0);
         _note.Text = "";
 
         if (streaming)
         {
             _instructions.Text = "Drag a window past the edge of your laptop screen to move it to the iPad.";
-            _note.Text = "Tap the floating button on the iPad for full screen and sound.";
+            _note.Text = "The floating button on the iPad has these controls too.";
             _tablet.ShowMessage("Showing your second screen");
         }
         else if (_useHotspot && !hosting)
@@ -151,9 +161,9 @@ internal sealed class ConnectWindow : Form
         _instructions.Text = hosting
             ? "Point the iPad camera at this code to open DuoView."
             : "Point the iPad camera at this code. If the page does not open, as at many schools, choose Laptop hotspot.";
-        _note.Text = "Safari will warn that the connection is not private, because your laptop made its own " +
-                     "certificate. Tap Show Details, then visit this website.";
-        _tablet.ShowCode(_server.Url(address), $"https://{address}:{_server.Port}");
+        _note.Text = "This code pairs one iPad. After that, the iPad connects by itself when you open DuoView on it. " +
+                     "If Safari warns that the connection is not private, tap Show Details, then visit this website.";
+        _tablet.ShowCode(_server.PairingUrl(address), $"https://{address}:{_server.Port}");
     }
 
     private static void Open(string? uri)
@@ -183,8 +193,9 @@ internal sealed class ConnectWindow : Form
         if (disposing)
         {
             _hotspot.Changed -= OnHotspotChanged;
-            _stream.StreamingChanged -= OnStreamingChanged;
-            _stream.SoundChanged -= RefreshSoon;
+            _stream.Changed -= RefreshSoon;
+            _pairing.Changed -= RefreshSoon;
+            _pairing.ReplaceCode();
             NetworkChange.NetworkAddressChanged -= OnAddressChanged;
         }
         base.Dispose(disposing);

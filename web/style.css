@@ -30,6 +30,21 @@ html, body {
   background: #0f4c5c;
 }
 
+#guide {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  padding: max(32px, env(safe-area-inset-top)) max(24px, calc(50% - 19em)) 32px;
+  background: #0f4c5c;
+  touch-action: pan-y;
+}
+#guide h2 { font-size: 26px; font-weight: 600; }
+#guide p, #guide ol { margin-top: 16px; color: #cfe3e8; }
+#guide ol { padding-left: 1.6em; }
+#guide li { padding: 6px 0; }
+#guide a { color: #fff; }
+#guide button { margin-top: 24px; background: #fff; color: #0f4c5c; font-weight: 600; }
+
 h1 { font-size: 34px; font-weight: 600; }
 #message { max-width: 32em; color: #cfe3e8; }
 
@@ -75,7 +90,8 @@ button:focus-visible { outline: 3px solid #56b0c4; outline-offset: 2px; }
 #menu[aria-expanded="true"], #menu:active, #menu:focus-visible { opacity: 1; }
 #menu rect { fill: #0f4c5c; stroke: #fff; stroke-width: 2; }
 
-#tools { display: flex; gap: 8px; }
+#tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#dock.left #tools { justify-content: flex-start; }
 
 #stats {
   position: fixed;

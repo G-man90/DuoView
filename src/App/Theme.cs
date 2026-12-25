@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 namespace DuoView.App;
 
@@ -38,17 +39,35 @@ internal static class Theme
         graphics.FillPath(brush, path);
     }
 
-    /// <summary>A laptop screen with a second screen in front of it.</summary>
     public static Icon AppIcon()
     {
         using var image = new Bitmap(64, 64);
+        using (var graphics = Graphics.FromImage(image)) DrawScreens(graphics);
+        return Icon.FromHandle(image.GetHicon());
+    }
+
+    /// <summary>iPadOS rounds the corners itself and turns see-through parts black.</summary>
+    public static byte[] HomeScreenIcon()
+    {
+        using var image = new Bitmap(180, 180);
         using (var graphics = Graphics.FromImage(image))
         {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Fill(graphics, new RectangleF(1, 8, 46, 36), 6, Color.FromArgb(86, 176, 196));
-            Fill(graphics, new RectangleF(20, 22, 43, 35), 7, Color.White);
-            Fill(graphics, new RectangleF(23, 25, 37, 29), 5, Lagoon);
+            graphics.Clear(Pale);
+            graphics.TranslateTransform(26, 25);
+            graphics.ScaleTransform(2, 2);
+            DrawScreens(graphics);
         }
-        return Icon.FromHandle(image.GetHicon());
+        using var file = new MemoryStream();
+        image.Save(file, ImageFormat.Png);
+        return file.ToArray();
+    }
+
+    /// <summary>A laptop screen with a second screen in front of it, 64 units wide.</summary>
+    private static void DrawScreens(Graphics graphics)
+    {
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Fill(graphics, new RectangleF(1, 8, 46, 36), 6, Color.FromArgb(86, 176, 196));
+        Fill(graphics, new RectangleF(20, 22, 43, 35), 7, Color.White);
+        Fill(graphics, new RectangleF(23, 25, 37, 29), 5, Lagoon);
     }
 }

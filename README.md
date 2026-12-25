@@ -5,8 +5,8 @@ or the laptop's own hotspot. No internet, cloud or accounts.
 
 ## Status
 
-Phase 4 of 6: the virtual monitor streams to Safari on the iPad with the mouse
-pointer, touch and, if you want, sound.
+Phase 5 of 6: the virtual monitor streams to paired iPads with the mouse pointer,
+real touch and, if you want, sound. It reconnects by itself.
 
 ## Requirements
 
@@ -20,9 +20,11 @@ pointer, touch and, if you want, sound.
 dotnet run -c Release
 ```
 
-DuoView lives in the notification area and connects the display on launch. It
-does not need administrator rights. `DuoView.exe --quit` closes a running copy.
-The first build downloads libdatachannel from GitHub and checks its SHA-256.
+DuoView lives in the notification area and does not need administrator rights.
+The extra monitor appears when an iPad connects. It goes away two minutes after
+the iPad leaves, or at once when you disconnect or quit. `DuoView.exe --quit`
+closes a running copy. The first build downloads libdatachannel from GitHub and
+checks its SHA-256.
 
 ## Connect the iPad
 
@@ -31,23 +33,36 @@ The first build downloads libdatachannel from GitHub and checks its SHA-256.
    internet.
 2. Safari warns that the connection is not private, because the laptop made its
    own certificate. Tap **Show Details**, then **visit this website**.
-3. Tap **Start**. The floating button at the edge opens **Sound**,
-   **Full screen** and **Stats**. Drag it to move it.
+3. The iPad is now paired and the screen opens. Next time, open the same page
+   and it connects by itself. The floating button at the edge opens **Sound**,
+   **Touch**, **Full screen**, **Add icon** and **Stats**. Drag it to move it.
 
 You can switch to other iPad apps and come back. iPadOS pauses the page while it
-is hidden, and it reconnects when you return.
+is hidden, and it reconnects when you return. It also reconnects after a network
+drop, after the laptop sleeps and after DuoView restarts.
+
+The page asks the iPad to stay awake while it is open. In Low Power Mode, Safari
+can wait for a touch before it plays video or stays awake. **Stats** shows
+whether the screen can lock.
 
 If Windows Firewall asks about DuoView, allow it, or the iPad cannot reach it.
 
+### Add it to the Home Screen
+
+In Safari, swiping down leaves full screen. Safari has no setting for this, so
+DuoView goes back to full screen at your next touch. Opened from a Home Screen
+icon, DuoView has no Safari around it and nothing to swipe away. **Add icon**
+shows the steps, which include trusting the laptop's certificate on the iPad.
+The icon keeps the address it was made with. The hotspot's address stays the
+same, while a Wi-Fi address can change.
+
 ## Touch
 
-| On the iPad | On the laptop |
-|---|---|
-| Tap | Click |
-| Tap twice | Double-click |
-| Touch and move | Drag |
-| Hold still for half a second | Right-click |
-| Move two fingers | Scroll |
+Touches reach Windows as real touches, so apps react as they do on a laptop with
+a touchscreen: swipe to scroll, pinch to zoom, hold for a right-click.
+
+Turn the iPad's touch on or off from the DuoView window, the tray menu or the
+floating button. It does not affect the laptop's own touchscreen.
 
 Windows does not let DuoView control apps that run as administrator.
 
@@ -62,8 +77,20 @@ Changing the laptop's volume does not unmute it. Use the iPad's volume buttons.
 ## Security
 
 Video, sound, the pointer and touches are encrypted by WebRTC and the page by
-HTTPS. The code holds a key that changes every time DuoView starts, and requests without it are refused. Pairing
-each device comes in phase 5.
+HTTPS. The code
+pairs one device and then stops working. Each device gets its own key, and
+requests without one are refused. The laptop keeps only a hash of each key,
+encrypted for your Windows account. **Forget paired iPads** in the tray menu
+removes them all.
+
+The laptop makes its own certificate authority. It can only vouch for private
+network addresses and `duoview.local`, and its key never leaves the laptop. To
+stop trusting it, remove the DuoView profile in the iPad's Settings.
+
+## Control from other programs
+
+A local pipe lets programs you run read DuoView's state and switch touch and
+sound: [docs/control.md](docs/control.md).
 
 ## Performance
 
@@ -87,10 +114,11 @@ src/Display/DisplayMode.cs            matches a mode to any screen shape
 src/Display/DisplaySettings.cs        Windows display configuration
 src/Video/                            capture, H.264 encoding and the mouse pointer
 src/Audio/                            sends sound and mutes the laptop
-src/Input/                            turns touches into mouse input
+src/Input/                            gives touches to Windows
 src/Streaming/                        HTTPS server and WebRTC connection
-src/Network/                          hotspot, addresses, codes, certificate
-src/App/                              tray icon, connect window, single instance
+src/Network/                          hotspot, addresses, codes, pairing, certificates
+src/App/                              tray icon, connect window, control pipe
+src/Storage/                          encrypted files for this Windows account
 web/                                  the page the iPad opens
 scripts/install-driver.ps1            signature check, resolutions, install
 ```

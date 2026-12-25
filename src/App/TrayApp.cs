@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using DuoView.Display;
 using DuoView.Network;
 using DuoView.Streaming;
+using Microsoft.Win32;
 
 namespace DuoView.App;
 
@@ -10,6 +12,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly DisplaySession _session;
     private readonly StreamHost _stream;
     private readonly WebServer _server;
+    private readonly Pairing _pairing;
     private readonly SoftApHost _hotspot = new();
     private readonly SynchronizationContext _ui;
     private readonly NotifyIcon _icon;
@@ -17,31 +20,25 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem _disconnect;
     private readonly ToolStripMenuItem _laptopSound;
     private readonly ToolStripMenuItem _viewerSound;
+    private readonly ToolStripMenuItem _touch;
+    private readonly ToolStripMenuItem _forget;
     private readonly Icon _picture = Theme.AppIcon();
     private ConnectWindow? _window;
-    private bool _connected;
+    private bool _streaming, _restartHotspot;
 
-    public TrayApp(DisplaySession session, StreamHost stream, WebServer server)
+    public TrayApp(DisplaySession session, StreamHost stream, WebServer server, Pairing pairing)
     {
-        (_session, _stream, _server) = (session, stream, server);
+        (_session, _stream, _server, _pairing) = (session, stream, server, pairing);
         _ui = SynchronizationContext.Current!;
-        _stream.StreamingChanged += streaming => _ui.Post(_ =>
-        {
-            ShowState(_connected);
-            if (streaming) _window?.Close();
-        }, null);
-        _stream.SoundChanged += () => _ui.Post(_ => ShowSound(), null);
-        _session.Lost += () => _ui.Post(_ =>
-        {
-            ShowState(connected: false);
-            Notify("The virtual display stopped", ToolTipIcon.Warning);
-        }, null);
+        _stream.Changed += OnStreamChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
-        _connect = new ToolStripMenuItem("Connect display", null, async (_, _) => await ConnectAsync());
-        _disconnect = new ToolStripMenuItem("Disconnect display", null, async (_, _) => await DisconnectAsync());
-
+        _connect = new ToolStripMenuItem("Connect display", null, (_, _) => SetEnabled(true));
+        _disconnect = new ToolStripMenuItem("Disconnect display", null, (_, _) => SetEnabled(false));
         _laptopSound = new ToolStripMenuItem("Sound on laptop", null, (_, _) => _stream.SoundOnViewer = false);
         _viewerSound = new ToolStripMenuItem("Sound on second screen", null, (_, _) => _stream.SoundOnViewer = true);
+        _touch = new ToolStripMenuItem("Touch from the iPad", null, (_, _) => _stream.TouchEnabled = !_stream.TouchEnabled);
+        _forget = new ToolStripMenuItem("Forget paired iPads", null, (_, _) => ForgetDevices());
 
         var menu = new ContextMenuStrip();
         menu.Items.AddRange([
@@ -49,24 +46,30 @@ internal sealed class TrayApp : ApplicationContext
             new ToolStripSeparator(),
             _laptopSound,
             _viewerSound,
+            _touch,
             new ToolStripSeparator(),
             _connect,
             _disconnect,
             new ToolStripMenuItem("Windows display settings", null, (_, _) => OpenDisplaySettings()),
+            _forget,
             new ToolStripSeparator(),
             new ToolStripMenuItem("Quit", null, (_, _) => ExitThread())
         ]);
+        menu.Opening += (_, _) => _forget.Enabled = _pairing.HasDevices;
 
         _icon = new NotifyIcon { Icon = _picture, ContextMenuStrip = menu, Visible = true };
         _icon.DoubleClick += (_, _) => ShowWindow();
-        ShowState(connected: false);
-        ShowSound();
+        ShowState();
         _ = StartAsync();
     }
 
+    public void Open() => _ui.Post(_ => ShowWindow(), null);
+
+    public void Quit() => _ui.Post(_ => ExitThread(), null);
+
     private async Task StartAsync()
     {
-        await ConnectAsync();
+        if (!_session.IsDriverInstalled) Notify("The virtual display driver is not installed.", ToolTipIcon.Error);
         try
         {
             await _server.StartAsync();
@@ -83,55 +86,66 @@ internal sealed class TrayApp : ApplicationContext
         if (_server.Port == 0) return;
         if (_window is null)
         {
-            _window = new ConnectWindow(_server, _stream, _hotspot, _picture);
+            _window = new ConnectWindow(_server, _stream, _pairing, _hotspot, _picture);
             _window.FormClosed += (_, _) => _window = null;
             _window.Show();
         }
+        // Another app may have asked for the window, and Windows would leave it behind that app.
+        _window.TopMost = true;
+        _window.TopMost = false;
         _window.Activate();
     }
 
-    public void Quit() => _ui.Post(_ => ExitThread(), null);
-
-    private async Task ConnectAsync()
+    private void OnStreamChanged() => _ui.Post(_ =>
     {
-        _connect.Enabled = false;
-        try
+        ShowState();
+        var streaming = _stream.IsStreaming;
+        if (streaming == _streaming) return;
+        _streaming = streaming;
+        if (streaming) _window?.Close();
+
+        // As with a video, the laptop's screens stay on while the iPad shows one.
+        SetThreadExecutionState(Continuous | (streaming ? SystemRequired | DisplayRequired : 0));
+    }, null);
+
+    private void SetEnabled(bool enabled) => Task.Run(() => _stream.Enabled = enabled);
+
+    /// <summary>Sleep breaks both the monitor and the hotspot. The iPad asks for them again afterwards.</summary>
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.StatusChange) return;
+        _stream.Reset();
+        if (e.Mode == PowerModes.Suspend)
         {
-            var mode = await Task.Run(_session.Connect);
-            ShowState(connected: true);
-            if (mode is { } active) Notify($"Display connected at {active}", ToolTipIcon.Info);
+            _restartHotspot = _hotspot.State == SoftApState.Running;
+            return;
         }
-        catch (ObjectDisposedException)
-        {
-        }
-        catch (Exception ex)
-        {
-            ShowState(connected: false);
-            Notify(ex.Message, ToolTipIcon.Error);
-        }
+        if (!_restartHotspot) return;
+        _restartHotspot = false;
+        var (ssid, passphrase) = Secrets.Hotspot();
+        _hotspot.Start(ssid, passphrase);
     }
 
-    private async Task DisconnectAsync()
+    private void ForgetDevices()
     {
-        _disconnect.Enabled = false;
-        await Task.Run(_session.Disconnect);
-        ShowState(connected: false);
+        var answer = MessageBox.Show(
+            "Every iPad will have to scan the code again before it can connect.", "Forget paired iPads?",
+            MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+        if (answer != DialogResult.OK) return;
+        _pairing.ForgetAll();
+        Task.Run(_stream.Reset);
     }
 
-    private void ShowState(bool connected)
+    private void ShowState()
     {
-        _connected = connected;
-        _connect.Enabled = !connected;
-        _disconnect.Enabled = connected;
-        _icon.Text = !connected ? "DuoView: no display"
-            : _stream.IsStreaming ? "DuoView: iPad connected"
-            : "DuoView: waiting for the iPad";
-    }
-
-    private void ShowSound()
-    {
+        _connect.Enabled = !_stream.Enabled;
+        _disconnect.Enabled = _stream.Enabled;
         _laptopSound.Checked = !_stream.SoundOnViewer;
         _viewerSound.Checked = _stream.SoundOnViewer;
+        _touch.Checked = _stream.TouchEnabled;
+        _icon.Text = !_stream.Enabled ? "DuoView: display disconnected"
+            : _stream.IsStreaming ? "DuoView: iPad connected"
+            : "DuoView: waiting for the iPad";
     }
 
     private void Notify(string message, ToolTipIcon kind) => _icon.ShowBalloonTip(3000, "DuoView", message, kind);
@@ -141,6 +155,8 @@ internal sealed class TrayApp : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _stream.Changed -= OnStreamChanged;
         _icon.Visible = false;
         _window?.Close();
         _stream.Dispose();
@@ -159,4 +175,9 @@ internal sealed class TrayApp : ApplicationContext
         }
         base.Dispose(disposing);
     }
+
+    private const uint Continuous = 0x80000000, SystemRequired = 1, DisplayRequired = 2;
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
 }

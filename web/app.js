@@ -4,13 +4,16 @@ const $ = (id) => document.getElementById(id);
 const video = $('screen');
 const sound = $('sound');
 const pointer = $('pointer');
-const key = location.hash.slice(1);
+const page = crypto.randomUUID();
+const onHomeScreen = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 
 const RETRY_MS = 1500;
 const LOST_AFTER_MS = 4000;
 const MENU_HINT_MS = 4000;
 const RESUME_CHECK_MS = 1500;
+const PAIR_PREFIX = 'pair-';
 
+let key = '';
 let peer = null;
 let active = false;
 let retryTimer = 0;
@@ -19,6 +22,7 @@ let menuTimer = 0;
 let menuShown = false;
 let control = null;
 let wakeLock = null;
+let wantFull = false;
 let host = {};
 let previous = null;
 let lastHeard = 0;
@@ -33,16 +37,20 @@ function show(message, canStart = false) {
   setMenu(false);
 }
 
-async function post(path, body) {
+async function post(path, body, timeout = 8000) {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000)
+    signal: AbortSignal.timeout(timeout)
   });
   if (response.status === 401) {
     active = false;
-    throw new Error('This code has expired. Scan the new code on your laptop.');
+    throw new Error('This iPad is not paired. Scan the code DuoView shows on your laptop.');
+  }
+  if (response.status === 409) {
+    active = false;
+    throw new Error('DuoView is open on another screen.');
   }
   if (!response.ok) {
     const details = await response.json().catch(() => ({}));
@@ -74,11 +82,12 @@ function close() {
 
 function retry(message) {
   close();
-  show(message, !active);
-  if (active && document.visibilityState === 'visible') retryTimer = setTimeout(connect, RETRY_MS);
+  show(message, !active && Boolean(key));
+  if (active && document.visibilityState === 'visible') retryTimer = setTimeout(() => connect(false), RETRY_MS);
 }
 
-async function connect() {
+/** Only someone at this screen may take over from another one, or the two would keep swapping. */
+async function connect(takeOver) {
   close();
   const connection = new RTCPeerConnection({ iceServers: [] });
   peer = connection;
@@ -89,11 +98,12 @@ async function connect() {
     const player = track.kind === 'audio' ? sound : video;
     if (track.kind === 'audio') receiver.jitterBufferTarget = null;
     player.srcObject = streams[0] || new MediaStream([track]);
-    player.play().catch(() => {});
+    play(player);
   };
 
   connection.ondatachannel = ({ channel }) => {
     if (channel.label === 'control' && connection === peer) control = channel;
+    channel.onclose = () => { if (connection === peer) retry('Connection lost. Reconnecting…'); };
     channel.onmessage = ({ data }) => {
       if (connection !== peer) return;
       lastHeard = performance.now();
@@ -108,7 +118,7 @@ async function connect() {
         drawCursor();
       } else if (message.type === 'stats') {
         host = message;
-        showSound();
+        showSwitches();
       }
     };
   };
@@ -117,6 +127,7 @@ async function connect() {
     if (connection !== peer) return;
     clearTimeout(lostTimer);
     if (connection.connectionState === 'connected') {
+      lastHeard = performance.now();
       $('panel').hidden = true;
       $('dock').hidden = false;
       if (!menuShown) hintMenu();
@@ -132,8 +143,10 @@ async function connect() {
     const ratio = window.devicePixelRatio || 1;
     const session = await post('/api/session', {
       width: Math.round(screen.width * ratio),
-      height: Math.round(screen.height * ratio)
-    });
+      height: Math.round(screen.height * ratio),
+      page,
+      takeOver
+    }, 20000);
     if (connection !== peer) return;
     await connection.setRemoteDescription({ type: 'offer', sdp: session.sdp });
     const answer = await connection.createAnswer();
@@ -149,6 +162,13 @@ async function connect() {
   }
 }
 
+/** In Low Power Mode, iPadOS will not start a video until the screen is touched. */
+function play(player) {
+  player.play().catch((error) => {
+    if (player === video && error.name === 'NotAllowedError') show('Tap Start to show your second screen.', true);
+  });
+}
+
 /** Where the picture sits on the page, since it may have black bars beside it. */
 function picture() {
   const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
@@ -159,17 +179,16 @@ function picture() {
   };
 }
 
-/** Sends a touch to the laptop, as a position from 0 to 1 across the picture. */
-function sendTouch(kind, point, distance) {
-  if (control?.readyState !== 'open' || !video.videoWidth) return;
+/** Sends fingers to the laptop, as positions from 0 to 1 across the picture. */
+function sendTouches(fingers) {
+  if (host.touch === false || control?.readyState !== 'open' || !video.videoWidth) return;
   const { scale, left, top } = picture();
-  const message = [
+  control.send(JSON.stringify(fingers.map(([finger, kind, point]) => [
+    finger,
     kind,
     (point.x - left) / (video.videoWidth * scale),
     (point.y - top) / (video.videoHeight * scale)
-  ];
-  if (distance) message.push(distance.x / scale, distance.y / scale);
-  control.send(JSON.stringify(message));
+  ])));
 }
 
 /** The cursor arrives apart from the video, so it is drawn on top at the same scale. */
@@ -188,10 +207,23 @@ function drawCursor() {
   pointer.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
 }
 
-function showSound() {
+function showSwitches() {
   $('toggle-sound').textContent = host.soundOnViewer ? 'Sound: this screen' : 'Sound: laptop';
+  $('toggle-touch').textContent = host.touch === false ? 'Touch: off' : 'Touch: on';
 }
 
+/** The label keeps showing what the laptop last reported if this fails. */
+async function change(path, body, values) {
+  try {
+    await post(path, body);
+    Object.assign(host, values);
+    showSwitches();
+  } catch (error) {
+    console.warn(error.message);
+  }
+}
+
+/** Keeps the iPad from locking. It is asked for again whenever iPadOS lets it go. */
 async function keepAwake() {
   if (!active || document.visibilityState !== 'visible' || (wakeLock && !wakeLock.released)) return;
   try {
@@ -207,15 +239,15 @@ function resume() {
   keepAwake();
   if (peer?.connectionState !== 'connected') {
     show('Reconnecting…');
-    connect();
+    connect(true);
     return;
   }
-  video.play().catch(() => {});
-  sound.play().catch(() => {});
+  play(video);
+  play(sound);
   const returned = performance.now();
   const connection = peer;
   setTimeout(() => {
-    if (connection === peer && document.visibilityState === 'visible' && lastHeard < returned) connect();
+    if (connection === peer && document.visibilityState === 'visible' && lastHeard < returned) connect(true);
   }, RESUME_CHECK_MS);
 }
 
@@ -268,6 +300,13 @@ function watchMenuButton() {
   if (saved) placeDock(JSON.parse(saved));
 }
 
+/** The laptop reports every second, so silence means it has gone, long before WebRTC notices. */
+function checkConnection() {
+  keepAwake();
+  if (document.visibilityState !== 'visible' || peer?.connectionState !== 'connected') return;
+  if (performance.now() - lastHeard > LOST_AFTER_MS) retry('Connection lost. Reconnecting…');
+}
+
 async function measure() {
   if (!peer || $('stats').hidden) return;
   let inbound = null;
@@ -295,40 +334,86 @@ async function measure() {
       `~${latency.toFixed(0)} ms latency`,
       `  encode ${(host.encodeMs || 0).toFixed(0)}  network ${(roundTrip / 2).toFixed(0)}  buffer ${buffer.toFixed(0)}  decode ${decode.toFixed(0)}`,
       `${delta('packetsLost')} lost, ${delta('framesDropped')} dropped`,
-      host.encoder || ''
+      host.encoder || '',
+      wakeLock && !wakeLock.released ? 'Screen stays awake' : 'Screen may lock: touch it once'
     ].join('\n');
   }
   previous = inbound;
 }
 
-$('start').addEventListener('click', () => {
+function begin() {
   active = true;
   show('Connecting…');
-  // Safari only allows sound later if playback was first asked for during a tap.
-  sound.play().catch(() => {});
   keepAwake();
-  connect();
+  connect(true);
+}
+
+/** The scanned code works once. It is swapped for a key that stays with this iPad. */
+async function openPage() {
+  const hash = location.hash.slice(1);
+  key = localStorage.getItem('key') || '';
+  if (hash.startsWith(PAIR_PREFIX)) {
+    show('Pairing…');
+    try {
+      ({ key } = await post('/api/pair', { code: hash.slice(PAIR_PREFIX.length) }));
+    } catch (error) {
+      key = '';
+      show(error instanceof TypeError || error.name === 'TimeoutError'
+        ? 'Cannot reach the laptop. Reload this page to try again.' : error.message);
+      return;
+    }
+  } else if (hash) key = hash;
+
+  if (!key) {
+    show('Scan the code DuoView shows on your laptop.');
+    return;
+  }
+  // A Home Screen icon cannot read what Safari stored, so the key stays in the address too.
+  localStorage.setItem('key', key);
+  history.replaceState(null, '', `#${key}`);
+  begin();
+}
+
+const isFull = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+
+function enterFull() {
+  const root = document.documentElement;
+  (root.requestFullscreen || root.webkitRequestFullscreen)?.call(root)?.catch?.(() => {});
+}
+
+$('start').addEventListener('click', () => {
+  if (peer?.connectionState === 'connected' && video.srcObject) {
+    $('panel').hidden = true;
+    $('dock').hidden = false;
+    play(video);
+    play(sound);
+    keepAwake();
+  } else begin();
 });
 
 $('full').addEventListener('click', () => {
   setMenu(false);
-  const root = document.documentElement;
-  const current = document.fullscreenElement || document.webkitFullscreenElement;
-  if (current) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-  else (root.requestFullscreen || root.webkitRequestFullscreen)?.call(root);
+  wantFull = !isFull();
+  if (wantFull) enterFull();
+  else (document.exitFullscreen || document.webkitExitFullscreen).call(document);
 });
 
-$('toggle-sound').addEventListener('click', async () => {
-  sound.play().catch(() => {});
+$('toggle-sound').addEventListener('click', () => {
+  play(sound);
   const onViewer = !host.soundOnViewer;
-  try {
-    await post('/api/sound', { onViewer });
-    host.soundOnViewer = onViewer;
-    showSound();
-  } catch {
-    // The label keeps showing what the laptop last reported.
-  }
+  change('/api/sound', { onViewer }, { soundOnViewer: onViewer });
 });
+
+$('toggle-touch').addEventListener('click', () => {
+  const enabled = host.touch === false;
+  change('/api/touch', { enabled }, { touch: enabled });
+});
+
+$('open-guide').addEventListener('click', () => {
+  setMenu(false);
+  $('guide').hidden = false;
+});
+$('close-guide').addEventListener('click', () => { $('guide').hidden = true; });
 
 $('toggle-stats').addEventListener('click', () => {
   $('stats').hidden = !$('stats').hidden;
@@ -341,13 +426,25 @@ video.addEventListener('pointerdown', (event) => {
   setMenu(false);
   event.stopImmediatePropagation();
 });
-watchTouches(video, sendTouch);
+watchTouches(video, sendTouches);
 watchMenuButton();
-document.addEventListener('pointerup', () => { if (active && sound.paused) sound.play().catch(() => {}); });
+document.addEventListener('pointerup', () => {
+  if (!active) return;
+  if (sound.paused) play(sound);
+  keepAwake();
+  // Safari closes full screen on a swipe down, and pages cannot stop it. The next touch restores it.
+  if (wantFull && !isFull()) enterFull();
+});
 window.addEventListener('resize', drawCursor);
 video.addEventListener('resize', drawCursor);
 document.addEventListener('visibilitychange', resume);
 window.addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
-setInterval(measure, 1000);
+window.addEventListener('online', resume);
+window.addEventListener('hashchange', () => location.reload());
+setInterval(() => {
+  checkConnection();
+  measure();
+}, 1000);
 
-if (!key) show('Scan the code shown by DuoView on your laptop to open this page.');
+$('full').hidden = $('open-guide').hidden = Boolean(onHomeScreen);
+openPage();

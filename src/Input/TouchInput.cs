@@ -4,149 +4,151 @@ using System.Text.Json;
 namespace DuoView.Input;
 
 /// <summary>
-/// Turns gestures from the viewer into mouse input on one monitor. Each move and
-/// click is sent as one batch, so a hand on the real mouse cannot come between them.
+/// Plays the viewer's fingers on one monitor as real touches, so Windows scrolls,
+/// zooms and right-clicks just as it does on a touchscreen.
 /// </summary>
-internal sealed class TouchInput(Func<Rectangle?> monitor) : IDisposable
+internal sealed class TouchInput : IDisposable
 {
-    private const uint Move = 0x1, LeftDown = 0x2, LeftUp = 0x4, RightDown = 0x8, RightUp = 0x10;
-    private const uint Wheel = 0x800, HorizontalWheel = 0x1000, VirtualDesk = 0x4000, Absolute = 0x8000;
-    private const double WheelPerPixel = 1.2;
+    private const int MaxFingers = 10, HoldMs = 40;
+    private const uint Touch = 2, DefaultFeedback = 1;
+    private const uint InRange = 0x2, InContact = 0x4, Canceled = 0x8000;
+    private const uint Down = 0x10000, Update = 0x20000, Up = 0x40000;
 
+    private readonly Func<Rectangle?> _monitor;
     private readonly Lock _gate = new();
-    private double _wheelX, _wheelY;
-    private bool _pressed, _disposed;
+    private readonly Dictionary<long, Finger> _fingers = [];
+    private readonly System.Threading.Timer _hold;
+    private readonly nint _device;
+    private bool _disposed;
+
+    private sealed class Finger(uint slot)
+    {
+        public readonly uint Slot = slot;
+        public Point Position;
+        public uint Flags;
+    }
+
+    public TouchInput(Func<Rectangle?> monitor)
+    {
+        _monitor = monitor;
+        _device = CreateSyntheticPointerDevice(Touch, MaxFingers, DefaultFeedback);
+        _hold = new System.Threading.Timer(_ => Hold());
+    }
 
     /// <summary>
-    /// Accepts ["move" | "down" | "up" | "click" | "context", x, y] or ["scroll", x, y, dx, dy].
-    /// Positions run from 0 to 1 across the monitor and distances are in its pixels.
+    /// Accepts one moment of touch as [[finger, "down" | "move" | "up" | "cancel", x, y], ...].
+    /// Positions run from 0 to 1 across the monitor.
     /// </summary>
     public void Handle(string message)
     {
-        string? kind;
-        double[] values;
+        List<(long Id, string? Kind, double X, double Y)> changes = [];
         try
         {
             using var json = JsonDocument.Parse(message);
-            kind = json.RootElement[0].GetString();
-            values = json.RootElement.EnumerateArray().Skip(1).Select(v => v.GetDouble()).ToArray();
+            foreach (var item in json.RootElement.EnumerateArray())
+                changes.Add((item[0].GetInt64(), item[1].GetString(), item[2].GetDouble(), item[3].GetDouble()));
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or IndexOutOfRangeException or FormatException)
         {
             return;
         }
-        if (values.Length < 2 || !values.All(double.IsFinite)) return;
 
         lock (_gate)
         {
-            if (_disposed || monitor() is not { } bounds) return;
-            var move = MoveTo(bounds, values[0], values[1]);
-            switch (kind)
-            {
-                case "move":
-                    Send(move);
-                    break;
-                case "down" when !_pressed:
-                    _pressed = true;
-                    Send(move, Button(LeftDown));
-                    break;
-                case "up" when _pressed:
-                    _pressed = false;
-                    Send(move, Button(LeftUp));
-                    break;
-                case "click" when !_pressed:
-                    Send(move, Button(LeftDown), Button(LeftUp));
-                    break;
-                case "context" when !_pressed:
-                    Send(move, Button(RightDown), Button(RightUp));
-                    break;
-                case "scroll" when values.Length == 4:
-                    Scroll(move, values[2], values[3]);
-                    break;
-            }
+            if (_disposed || _device == 0 || _monitor() is not { } bounds) return;
+            foreach (var (id, kind, x, y) in changes)
+                if (double.IsFinite(x) && double.IsFinite(y)) Apply(id, kind, Place(bounds, x, y));
+            Send();
         }
     }
 
-    private void Scroll(MouseInput move, double x, double y)
+    private void Apply(long id, string? kind, Point position)
     {
-        // The page follows the fingers, so horizontal turns the opposite way to the wheel.
-        const double limit = 10_000;
-        _wheelX -= Math.Clamp(x, -limit, limit) * WheelPerPixel;
-        _wheelY += Math.Clamp(y, -limit, limit) * WheelPerPixel;
-        var (stepX, stepY) = ((int)_wheelX, (int)_wheelY);
-        (_wheelX, _wheelY) = (_wheelX - stepX, _wheelY - stepY);
+        if (!_fingers.TryGetValue(id, out var finger))
+        {
+            if (kind != "down" || _fingers.Count == MaxFingers) return;
+            var slot = Enumerable.Range(0, MaxFingers).First(n => _fingers.Values.All(f => f.Slot != n));
+            _fingers[id] = new Finger((uint)slot) { Position = position, Flags = Down | InRange | InContact };
+            return;
+        }
 
-        var inputs = new List<MouseInput> { move };
-        if (stepY != 0) inputs.Add(new MouseInput { Flags = Wheel, Data = stepY });
-        if (stepX != 0) inputs.Add(new MouseInput { Flags = HorizontalWheel, Data = stepX });
-        Send([.. inputs]);
+        // Windows ignores a finger that lifts away from where it was last seen.
+        if (kind == "move") finger.Position = position;
+        else if (kind == "up") finger.Flags = Up;
+        else if (kind == "cancel") finger.Flags = Up | Canceled;
     }
 
-    private static MouseInput MoveTo(Rectangle monitor, double x, double y)
+    /// <summary>Windows drops a finger it stops hearing about, so one held still is repeated.</summary>
+    private void Hold()
+    {
+        lock (_gate)
+            if (!_disposed) Send();
+    }
+
+    /// <summary>Every finger on the screen has to be in each update.</summary>
+    private void Send()
+    {
+        if (_fingers.Count == 0) return;
+        var contacts = _fingers.Values.Select(f => new Contact
+        {
+            Type = Touch,
+            PointerType = Touch,
+            PointerId = f.Slot,
+            Flags = f.Flags,
+            Position = f.Position
+        }).ToArray();
+
+        if (!InjectSyntheticPointerInput(_device, contacts, (uint)contacts.Length)) _fingers.Clear();
+
+        foreach (var (id, finger) in _fingers.ToArray())
+        {
+            if ((finger.Flags & Up) != 0) _fingers.Remove(id);
+            else finger.Flags = Update | InRange | InContact;
+        }
+        _hold.Change(_fingers.Count > 0 ? HoldMs : Timeout.Infinite, Timeout.Infinite);
+    }
+
+    /// <summary>Touches count from the top left of all monitors together, not of the main one.</summary>
+    private static Point Place(Rectangle monitor, double x, double y)
     {
         var desktop = SystemInformation.VirtualScreen;
-        var pixelX = monitor.X + (int)(Math.Clamp(x, 0, 1) * (monitor.Width - 1) + 0.5);
-        var pixelY = monitor.Y + (int)(Math.Clamp(y, 0, 1) * (monitor.Height - 1) + 0.5);
-        return new MouseInput
-        {
-            X = ToAbsolute(pixelX - desktop.X, desktop.Width),
-            Y = ToAbsolute(pixelY - desktop.Y, desktop.Height),
-            Flags = Move | Absolute | VirtualDesk
-        };
+        return new Point(
+            monitor.X - desktop.X + (int)(Math.Clamp(x, 0, 1) * (monitor.Width - 1) + 0.5),
+            monitor.Y - desktop.Y + (int)(Math.Clamp(y, 0, 1) * (monitor.Height - 1) + 0.5));
     }
 
-    /// <summary>Aims at the middle of the pixel, because Windows rounds down when it converts back.</summary>
-    private static int ToAbsolute(int pixel, int size) => (int)((pixel + 0.5) * 65536 / size);
-
-    /// <summary>Windows swaps the buttons again for left-handed mice, so undo that first.</summary>
-    private static MouseInput Button(uint flag)
-    {
-        if (SystemInformation.MouseButtonsSwapped)
-        {
-            flag = flag switch
-            {
-                LeftDown => RightDown,
-                LeftUp => RightUp,
-                RightDown => LeftDown,
-                _ => LeftUp
-            };
-        }
-        return new MouseInput { Flags = flag };
-    }
-
-    private static void Send(params MouseInput[] mouse)
-    {
-        var inputs = mouse.Select(m => new Input { Mouse = m }).ToArray();
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
-    }
-
-    /// <summary>Lets go of the button if the viewer left in the middle of a drag.</summary>
+    /// <summary>Lifts every finger if the viewer left in the middle of a touch.</summary>
     public void Dispose()
     {
         lock (_gate)
         {
+            if (_disposed) return;
+            foreach (var finger in _fingers.Values) finger.Flags = Up | Canceled;
+            Send();
             _disposed = true;
-            if (!_pressed) return;
-            _pressed = false;
-            Send(Button(LeftUp));
+            _hold.Dispose();
+            if (_device != 0) DestroySyntheticPointerDevice(_device);
         }
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MouseInput
+    /// <summary>POINTER_TYPE_INFO holding a POINTER_TOUCH_INFO, with only the fields DuoView sets.</summary>
+    [StructLayout(LayoutKind.Explicit, Size = 152)]
+    private struct Contact
     {
-        public int X, Y, Data;
-        public uint Flags, Time;
-        public nint Extra;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Input
-    {
-        public int Type;
-        public MouseInput Mouse;
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public uint PointerType;
+        [FieldOffset(12)] public uint PointerId;
+        [FieldOffset(20)] public uint Flags;
+        [FieldOffset(40)] public Point Position;
     }
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint count, Input[] inputs, int size);
+    private static extern nint CreateSyntheticPointerDevice(uint pointerType, uint maxCount, uint mode);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InjectSyntheticPointerInput(nint device, [In] Contact[] contacts, uint count);
+
+    [DllImport("user32.dll")]
+    private static extern void DestroySyntheticPointerDevice(nint device);
 }
