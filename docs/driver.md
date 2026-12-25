@@ -3,6 +3,9 @@
 DuoView uses the Parsec Virtual Display Driver 0.45. It is proprietary, so it is
 not included in this repository.
 
+The setup does the steps below for you. They are for running DuoView from its
+source code.
+
 ## Install
 
 1. Download <https://builds.parsec.app/vdd/parsec-vdd-0.45.0.0.exe>.

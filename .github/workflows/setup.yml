@@ -1,0 +1,61 @@
+name: Setup
+
+# Every push builds the setup and tries it on a clean machine. A tag such as v1.0.0 also publishes it.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Read the version
+        run: |
+          $version = ([xml](Get-Content DuoView.csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$version" -ne $env:GITHUB_REF_NAME) {
+            Write-Host "::error::Tag $env:GITHUB_REF_NAME does not match version $version in DuoView.csproj"
+            exit 1
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Build DuoView with .NET inside
+        run: dotnet publish -c Release --self-contained true -p:DebugType=none -o publish
+
+      - name: Add the Visual C++ runtime that libdatachannel needs
+        run: |
+          $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $runtime = Get-ChildItem "$studio\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Select-Object -Last 1
+          Copy-Item ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll' | ForEach-Object { "$runtime\$_" }) publish
+
+      - name: Build the setup
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /Qp "/DAppVersion=$env:VERSION" "/DAppFiles=$PWD\publish" /Orelease setup\DuoView.iss 2>&1 | Tee-Object -Variable output
+          if ($LASTEXITCODE) { Write-Host "::error::$($output | Select-Object -Last 3)"; exit 1 }
+
+      - name: Try the setup on this clean machine
+        run: setup\test.ps1 (Get-Item release\*.exe).FullName
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $file = Get-Item release\*.exe
+          $hash = (Get-FileHash $file).Hash.ToLower()
+          $notes = (Get-Content setup\release-notes.md -Raw).Replace('{file}', $file.Name).Replace('{hash}', $hash)
+          gh release create $env:GITHUB_REF_NAME $file.FullName --verify-tag --title "DuoView $env:VERSION" --notes $notes
+          if ($LASTEXITCODE) { exit 1 }

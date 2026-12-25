@@ -9,13 +9,25 @@ All six planned phases are built: a virtual monitor that streams to paired iPads
 with the mouse pointer, real touch and, if you want, sound. It reconnects by itself
 and adapts to the network.
 
-## Requirements
+## Install
 
-- Windows 10 21H2 or later, x64
-- .NET 10 SDK
-- Parsec Virtual Display Driver 0.45, installed separately: [docs/driver.md](docs/driver.md)
+1. Download **DuoView-Setup** from the
+   [latest release](https://github.com/G-man90/DuoView/releases/latest) and open it.
+2. Windows may say it does not recognize the app, because it is not signed.
+   Choose **More info**, then **Run anyway**.
+3. Keep both boxes ticked. One downloads the Parsec Virtual Display Driver from
+   Parsec and checks its signature. The other lets devices on the same network
+   reach DuoView through Windows Firewall.
 
-## Run
+It needs 64-bit Windows 10 21H2 or later, and internet for the driver only.
+
+To remove it, uninstall DuoView in Windows Settings. The driver stays, since other
+apps can use it: [docs/driver.md](docs/driver.md) shows how to remove it too. Your
+settings stay in `%LOCALAPPDATA%\DuoView`.
+
+## Run from source
+
+With the .NET 10 SDK and the [driver](docs/driver.md) installed:
 
 ```powershell
 dotnet run -c Release
