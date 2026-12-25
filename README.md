@@ -115,8 +115,8 @@ on the iPad shows the current limit.
 
 DuoView keeps one line of numbers a second in `%LOCALAPPDATA%\DuoView\performance.csv`
 while an iPad is connected: the choices above, FPS, delay, data lost, processor
-and memory use, and how many touches began along the bottom edge. It stays on the
-laptop, never holds what is on the screen, and stops growing at about 4 MB.
+and memory use, how many touches began along the bottom edge and how low, and the size
+of the page. It stays on the laptop, never holds what is on the screen, and stops growing at about 4 MB.
 
 ## Performance
 

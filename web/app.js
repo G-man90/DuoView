@@ -12,7 +12,7 @@ const LOST_AFTER_MS = 4000;
 const MENU_HINT_MS = 4000;
 const RESUME_CHECK_MS = 1500;
 const MAX_STRETCH = 1.1;
-const LIFT = 24; // the padding below #screen in style.css
+const LIFT = 12; // the padding below #screen in style.css
 const PAIR_PREFIX = 'pair-';
 
 let key = '';
@@ -352,9 +352,10 @@ async function measure(channel) {
       channel.send(JSON.stringify({
         at, lost: delta('packetsLost'), received: delta('packetsReceived'),
         fps, latency, dropped: delta('framesDropped'),
-        edgeDowns: edge.down, edgeUps: edge.up, edgeCancels: edge.cancel
+        edgeDowns: edge.down, edgeUps: edge.up, edgeCancels: edge.cancel, edgeLowest: edge.lowest,
+        pageWidth: innerWidth, pageHeight: innerHeight, fullScreen: Number(isFull())
       }));
-      Object.assign(edge, { down: 0, up: 0, cancel: 0 });
+      Object.assign(edge, NO_EDGE);
     }
 
     if (!$('stats').hidden) $('stats').textContent = [

@@ -4,7 +4,8 @@ const EDGE = 60;
 const STILL = 12;
 
 /** Touches that began along the bottom, as iPadOS reported them, until the page reports them on. */
-const edge = { down: 0, up: 0, cancel: 0 };
+const NO_EDGE = { down: 0, up: 0, cancel: 0, lowest: -1 };
+const edge = { ...NO_EDGE };
 
 const isEdge = (point) => point.y > innerHeight - EDGE;
 
@@ -34,7 +35,10 @@ function watchTouches(surface, send) {
     const point = { x: event.clientX, y: event.clientY };
     fingers.set(event.pointerId, point);
     starts.set(event.pointerId, point);
-    if (isEdge(point)) edge.down++;
+    if (isEdge(point)) {
+      const height = innerHeight - point.y;
+      edge.lowest = edge.down++ ? Math.min(edge.lowest, height) : height;
+    }
     flush([event.pointerId, 'down', point]);
   });
 
