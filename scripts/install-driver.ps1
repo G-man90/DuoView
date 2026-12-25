@@ -3,6 +3,9 @@ param([Parameter(Mandatory)][string]$Installer)
 
 $ErrorActionPreference = 'Stop'
 
+# Started from PowerShell 7, Windows PowerShell would look for its modules in the wrong place.
+$env:PSModulePath = "$PSHOME\Modules"
+
 $signature = Get-AuthenticodeSignature -LiteralPath $Installer
 $signer = if ($signature.SignerCertificate) {
     $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
