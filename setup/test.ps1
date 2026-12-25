@@ -7,8 +7,8 @@ $log = Join-Path $env:RUNNER_TEMP 'setup.log'
 
 function Check([string]$what, [bool]$passed) {
     if ($passed) { Write-Host "ok   $what"; return }
-    if (Test-Path $log) { Get-Content $log -Tail 60 | Write-Host }
-    Write-Host "::error::Failed: $what"
+    $details = if (Test-Path $log) { (Get-Content $log | Select-String 'driver|parsec|signature|exit code|error|fail|exception' | Select-Object -Last 25) -join '%0A' }
+    Write-Host "::error::Failed: $what%0A$details"
     exit 1
 }
 

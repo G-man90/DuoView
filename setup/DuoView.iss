@@ -69,9 +69,9 @@ begin
   if (CurStep <> ssPostInstall) or not WizardIsTaskSelected('driver') then exit;
   WizardForm.StatusLabel.Caption := 'Installing the virtual display driver...';
   ExtractTemporaryFile('install-driver.ps1');
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+  if not ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     ExpandConstant('-NoProfile -ExecutionPolicy Bypass -File "{tmp}\install-driver.ps1" -Installer "{tmp}\parsec-vdd.exe"'),
-    '', SW_HIDE, ewWaitUntilTerminated, Code) then Code := -1;
+    '', SW_HIDE, ewWaitUntilTerminated, Code, nil) then Code := -1;
   Log(Format('Driver setup finished with code %d', [Code]));
   if (Code <> 0) and (Code <> 3010) then
     SuppressibleMsgBox('DuoView is installed, but the virtual display driver is not, so there is no second screen yet. '
