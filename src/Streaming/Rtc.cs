@@ -115,6 +115,11 @@ internal static unsafe partial class Rtc
     [LibraryImport(Library)]
     public static partial int rtcSetTrackRtpTimestamp(int track, uint timestamp);
 
+    /// <summary>The size is negative when the message is text ending in a zero byte.</summary>
+    [LibraryImport(Library)]
+    public static partial int rtcSetMessageCallback(
+        int id, delegate* unmanaged[Cdecl]<int, byte*, int, nint, void> callback);
+
     [LibraryImport(Library)]
     public static partial int rtcSendMessage(int id, byte* data, int size);
 

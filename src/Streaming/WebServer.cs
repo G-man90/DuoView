@@ -20,6 +20,7 @@ internal sealed class WebServer(StreamHost stream) : IAsyncDisposable
     {
         ["/"] = ("index.html", MediaTypeNames.Text.Html),
         ["/app.js"] = ("app.js", MediaTypeNames.Text.JavaScript),
+        ["/touch.js"] = ("touch.js", MediaTypeNames.Text.JavaScript),
         ["/style.css"] = ("style.css", MediaTypeNames.Text.Css)
     };
 

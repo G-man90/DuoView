@@ -30,6 +30,7 @@ internal sealed class ViewerConnection : IDisposable
 
     public event Action<Rtc.PeerState>? StateChanged;
     public event Action? KeyframeRequested;
+    public event Action<string>? MessageReceived;
 
     public unsafe ViewerConnection()
     {
@@ -75,6 +76,8 @@ internal sealed class ViewerConnection : IDisposable
             Rtc.Check(Rtc.rtcChainRtcpSrReporter(_sound));
 
             _channel = Rtc.Check(Rtc.rtcCreateDataChannel(_peer, "control"));
+            ByHandle[_channel] = this;
+            Rtc.Check(Rtc.rtcSetMessageCallback(_channel, &OnMessage));
             _cursor = Rtc.Check(Rtc.rtcCreateDataChannelEx(_peer, "cursor",
                 new Rtc.ChannelInit { Unordered = 1, Unreliable = 1 }));
         }
@@ -170,11 +173,19 @@ internal sealed class ViewerConnection : IDisposable
         if (ByHandle.TryGetValue(track, out var viewer)) viewer.KeyframeRequested?.Invoke();
     }
 
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnMessage(int channel, byte* message, int size, nint _)
+    {
+        if (size < 0 && ByHandle.TryGetValue(channel, out var viewer)
+            && Marshal.PtrToStringUTF8((nint)message) is { } text) viewer.MessageReceived?.Invoke(text);
+    }
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         ByHandle.TryRemove(_peer, out var _);
         ByHandle.TryRemove(_track, out var _);
+        ByHandle.TryRemove(_channel, out var _);
         Rtc.rtcDeletePeerConnection(_peer);
         Marshal.FreeCoTaskMem(_name);
     }

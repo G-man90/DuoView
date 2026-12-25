@@ -18,11 +18,20 @@
     <p id="message" role="status">Ready to connect to your laptop.</p>
     <button id="start">Start</button>
   </main>
-  <nav id="tools" hidden>
-    <button id="toggle-sound">Sound: laptop</button>
-    <button id="full">Full screen</button>
-    <button id="toggle-stats">Stats</button>
-  </nav>
+  <div id="dock" hidden>
+    <button id="menu" aria-label="DuoView menu" aria-expanded="false" aria-controls="tools">
+      <svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+        <rect x="2" y="5" width="17" height="13" rx="2.5"></rect>
+        <rect x="10" y="11" width="16" height="12" rx="2.5"></rect>
+      </svg>
+    </button>
+    <nav id="tools" hidden>
+      <button id="toggle-sound">Sound: laptop</button>
+      <button id="full">Full screen</button>
+      <button id="toggle-stats">Stats</button>
+    </nav>
+  </div>
+  <script src="touch.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -8,14 +8,16 @@ const key = location.hash.slice(1);
 
 const RETRY_MS = 1500;
 const LOST_AFTER_MS = 4000;
-const TOOLS_VISIBLE_MS = 4000;
+const MENU_HINT_MS = 4000;
 const RESUME_CHECK_MS = 1500;
 
 let peer = null;
 let active = false;
 let retryTimer = 0;
 let lostTimer = 0;
-let toolsTimer = 0;
+let menuTimer = 0;
+let menuShown = false;
+let control = null;
 let wakeLock = null;
 let host = {};
 let previous = null;
@@ -27,6 +29,8 @@ function show(message, canStart = false) {
   $('message').textContent = message;
   $('start').hidden = !canStart;
   $('panel').hidden = false;
+  $('dock').hidden = true;
+  setMenu(false);
 }
 
 async function post(path, body) {
@@ -61,6 +65,7 @@ function close() {
   clearTimeout(lostTimer);
   peer?.close();
   peer = null;
+  control = null;
   previous = null;
   cursor = null;
   shapes = new Map();
@@ -88,6 +93,7 @@ async function connect() {
   };
 
   connection.ondatachannel = ({ channel }) => {
+    if (channel.label === 'control' && connection === peer) control = channel;
     channel.onmessage = ({ data }) => {
       if (connection !== peer) return;
       lastHeard = performance.now();
@@ -112,7 +118,8 @@ async function connect() {
     clearTimeout(lostTimer);
     if (connection.connectionState === 'connected') {
       $('panel').hidden = true;
-      showTools();
+      $('dock').hidden = false;
+      if (!menuShown) hintMenu();
       keepAwake();
     } else if (connection.connectionState === 'disconnected') {
       lostTimer = setTimeout(() => retry('Connection lost. Reconnecting…'), LOST_AFTER_MS);
@@ -142,6 +149,29 @@ async function connect() {
   }
 }
 
+/** Where the picture sits on the page, since it may have black bars beside it. */
+function picture() {
+  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  return {
+    scale,
+    left: (video.clientWidth - video.videoWidth * scale) / 2,
+    top: (video.clientHeight - video.videoHeight * scale) / 2
+  };
+}
+
+/** Sends a touch to the laptop, as a position from 0 to 1 across the picture. */
+function sendTouch(kind, point, distance) {
+  if (control?.readyState !== 'open' || !video.videoWidth) return;
+  const { scale, left, top } = picture();
+  const message = [
+    kind,
+    (point.x - left) / (video.videoWidth * scale),
+    (point.y - top) / (video.videoHeight * scale)
+  ];
+  if (distance) message.push(distance.x / scale, distance.y / scale);
+  control.send(JSON.stringify(message));
+}
+
 /** The cursor arrives apart from the video, so it is drawn on top at the same scale. */
 function drawCursor() {
   const shape = cursor && shapes.get(cursor.shape);
@@ -152,10 +182,10 @@ function drawCursor() {
     pointer.dataset.shape = shape.id;
     pointer.src = `data:image/png;base64,${shape.png}`;
   }
-  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
-  const left = (video.clientWidth - video.videoWidth * scale) / 2 + (cursor.x - shape.x) * scale;
-  const top = (video.clientHeight - video.videoHeight * scale) / 2 + (cursor.y - shape.y) * scale;
-  pointer.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+  const { scale, left, top } = picture();
+  const x = left + (cursor.x - shape.x) * scale;
+  const y = top + (cursor.y - shape.y) * scale;
+  pointer.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
 }
 
 function showSound() {
@@ -189,11 +219,53 @@ function resume() {
   }, RESUME_CHECK_MS);
 }
 
-function showTools() {
-  if (!$('panel').hidden) return;
-  $('tools').hidden = false;
-  clearTimeout(toolsTimer);
-  toolsTimer = setTimeout(() => { $('tools').hidden = true; }, TOOLS_VISIBLE_MS);
+function setMenu(open) {
+  clearTimeout(menuTimer);
+  $('tools').hidden = !open;
+  $('menu').setAttribute('aria-expanded', open);
+}
+
+/** Opens the menu briefly the first time, so its button is easy to find later. */
+function hintMenu() {
+  menuShown = true;
+  setMenu(true);
+  menuTimer = setTimeout(() => setMenu(false), MENU_HINT_MS);
+}
+
+function placeDock({ left, height }) {
+  $('dock').classList.toggle('left', left);
+  $('dock').style.setProperty('--dock-top', `clamp(40px, ${height * 100}%, 100% - 40px)`);
+}
+
+/** Tapping the button opens the menu. Dragging moves it along either side. */
+function watchMenuButton() {
+  const button = $('menu');
+  let start = null;
+  let place = null;
+
+  button.addEventListener('pointerdown', (event) => {
+    start = { x: event.clientX, y: event.clientY };
+    place = null;
+    button.setPointerCapture(event.pointerId);
+  });
+  button.addEventListener('pointermove', (event) => {
+    if (!start || (!place && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 10)) return;
+    place = { left: event.clientX < innerWidth / 2, height: event.clientY / innerHeight };
+    placeDock(place);
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    button.addEventListener(type, () => {
+      start = null;
+      if (place) localStorage.setItem('dock', JSON.stringify(place));
+    });
+  }
+  button.addEventListener('click', () => {
+    if (!place) setMenu($('tools').hidden);
+    place = null;
+  });
+
+  const saved = localStorage.getItem('dock');
+  if (saved) placeDock(JSON.parse(saved));
 }
 
 async function measure() {
@@ -239,6 +311,7 @@ $('start').addEventListener('click', () => {
 });
 
 $('full').addEventListener('click', () => {
+  setMenu(false);
   const root = document.documentElement;
   const current = document.fullscreenElement || document.webkitFullscreenElement;
   if (current) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
@@ -262,8 +335,15 @@ $('toggle-stats').addEventListener('click', () => {
   previous = null;
 });
 
-document.addEventListener('pointerdown', showTools);
-document.addEventListener('click', () => { if (active && sound.paused) sound.play().catch(() => {}); });
+// The touch that closes the menu must not also click on the laptop.
+video.addEventListener('pointerdown', (event) => {
+  if ($('tools').hidden) return;
+  setMenu(false);
+  event.stopImmediatePropagation();
+});
+watchTouches(video, sendTouch);
+watchMenuButton();
+document.addEventListener('pointerup', () => { if (active && sound.paused) sound.play().catch(() => {}); });
 window.addEventListener('resize', drawCursor);
 video.addEventListener('resize', drawCursor);
 document.addEventListener('visibilitychange', resume);

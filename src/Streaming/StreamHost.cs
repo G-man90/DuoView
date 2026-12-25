@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DuoView.Audio;
 using DuoView.Display;
+using DuoView.Input;
 using DuoView.Video;
 
 namespace DuoView.Streaming;
@@ -15,6 +16,7 @@ internal sealed class StreamHost : IDisposable
     private VideoPipeline? _pipeline;
     private CursorTracker? _cursor;
     private SoundRelay? _sound;
+    private TouchInput? _touch;
     private bool _soundOnViewer;
     private bool _disposed;
 
@@ -61,6 +63,7 @@ internal sealed class StreamHost : IDisposable
 
         var viewer = new ViewerConnection();
         viewer.StateChanged += state => OnState(viewer, state);
+        viewer.MessageReceived += message => _touch?.Handle(message);
         viewer.KeyframeRequested += () => _pipeline?.RequestKeyframe();
 
         lock (_gate)
@@ -95,6 +98,7 @@ internal sealed class StreamHost : IDisposable
             {
                 _pipeline = new VideoPipeline(() => _display.DeviceName, Fps, Bitrate, SoftwareEncoder, viewer.SendFrame);
                 _cursor = new CursorTracker(() => _display.DeviceName, viewer.SendCursor, shape => SendShape(viewer, shape));
+                _touch = new TouchInput(() => _display.DeviceName is { } name ? DisplaySettings.Bounds(name) : null);
                 UpdateSound();
             }
             else if (state != Rtc.PeerState.Disconnected && state < Rtc.PeerState.Failed)
@@ -147,13 +151,16 @@ internal sealed class StreamHost : IDisposable
     {
         VideoPipeline? pipeline;
         CursorTracker? cursor;
+        TouchInput? touch;
         lock (_gate)
         {
             (pipeline, _pipeline) = (_pipeline, null);
             (cursor, _cursor) = (_cursor, null);
+            (touch, _touch) = (_touch, null);
             UpdateSound();
         }
         if (pipeline is null) return;
+        touch?.Dispose();
         cursor?.Dispose();
         pipeline.Dispose();
         StreamingChanged?.Invoke(false);

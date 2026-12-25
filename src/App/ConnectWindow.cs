@@ -118,7 +118,7 @@ internal sealed class ConnectWindow : Form
         if (streaming)
         {
             _instructions.Text = "Drag a window past the edge of your laptop screen to move it to the iPad.";
-            _note.Text = "Tap the picture on the iPad for full screen and sound.";
+            _note.Text = "Tap the floating button on the iPad for full screen and sound.";
             _tablet.ShowMessage("Showing your second screen");
         }
         else if (_useHotspot && !hosting)

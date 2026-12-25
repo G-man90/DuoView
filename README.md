@@ -5,8 +5,8 @@ or the laptop's own hotspot. No internet, cloud or accounts.
 
 ## Status
 
-Phase 3 of 6: the virtual monitor streams to Safari on the iPad with the mouse
-pointer and, if you want, sound. Touch does nothing yet.
+Phase 4 of 6: the virtual monitor streams to Safari on the iPad with the mouse
+pointer, touch and, if you want, sound.
 
 ## Requirements
 
@@ -31,12 +31,25 @@ The first build downloads libdatachannel from GitHub and checks its SHA-256.
    internet.
 2. Safari warns that the connection is not private, because the laptop made its
    own certificate. Tap **Show Details**, then **visit this website**.
-3. Tap **Start**. Tap the picture for sound, **Full screen** and **Stats**.
+3. Tap **Start**. The floating button at the edge opens **Sound**,
+   **Full screen** and **Stats**. Drag it to move it.
 
 You can switch to other iPad apps and come back. iPadOS pauses the page while it
 is hidden, and it reconnects when you return.
 
 If Windows Firewall asks about DuoView, allow it, or the iPad cannot reach it.
+
+## Touch
+
+| On the iPad | On the laptop |
+|---|---|
+| Tap | Click |
+| Tap twice | Double-click |
+| Touch and move | Drag |
+| Hold still for half a second | Right-click |
+| Move two fingers | Scroll |
+
+Windows does not let DuoView control apps that run as administrator.
 
 ## Sound
 
@@ -48,8 +61,8 @@ Changing the laptop's volume does not unmute it. Use the iPad's volume buttons.
 
 ## Security
 
-Video, sound and the pointer are encrypted by WebRTC and the page by HTTPS. The code holds a key that
-changes every time DuoView starts, and requests without it are refused. Pairing
+Video, sound, the pointer and touches are encrypted by WebRTC and the page by
+HTTPS. The code holds a key that changes every time DuoView starts, and requests without it are refused. Pairing
 each device comes in phase 5.
 
 ## Performance
@@ -74,6 +87,7 @@ src/Display/DisplayMode.cs            matches a mode to any screen shape
 src/Display/DisplaySettings.cs        Windows display configuration
 src/Video/                            capture, H.264 encoding and the mouse pointer
 src/Audio/                            sends sound and mutes the laptop
+src/Input/                            turns touches into mouse input
 src/Streaming/                        HTTPS server and WebRTC connection
 src/Network/                          hotspot, addresses, codes, certificate
 src/App/                              tray icon, connect window, single instance

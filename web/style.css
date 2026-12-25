@@ -10,6 +10,7 @@ html, body {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #screen { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -45,15 +46,36 @@ button {
 
 #start { min-width: 200px; min-height: 56px; border-radius: 14px; background: #fff; color: #0f4c5c; font-weight: 600; }
 button:active { opacity: .75; }
+button:focus-visible { outline: 3px solid #56b0c4; outline-offset: 2px; }
 
-#tools {
+#dock {
   position: fixed;
-  left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom));
+  top: var(--dock-top, 50%);
+  right: calc(8px + env(safe-area-inset-right));
   display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
   gap: 10px;
-  transform: translateX(-50%);
+  transform: translateY(-50%);
 }
+#dock.left { right: auto; left: calc(8px + env(safe-area-inset-left)); flex-direction: row; }
+
+#menu {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 14px;
+  background: #0f4c5c;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 45%);
+  opacity: .45;
+  transition: opacity .2s;
+}
+#menu[aria-expanded="true"], #menu:active, #menu:focus-visible { opacity: 1; }
+#menu rect { fill: #0f4c5c; stroke: #fff; stroke-width: 2; }
+
+#tools { display: flex; gap: 8px; }
 
 #stats {
   position: fixed;
@@ -66,3 +88,5 @@ button:active { opacity: .75; }
   white-space: pre;
   pointer-events: none;
 }
+
+#stats:empty { display: none; }
