@@ -1,0 +1,22 @@
+bin/
+obj/
+.vs/
+*.user
+*.log
+*.reg
+
+# Never commit driver binaries, keys or certificates
+drivers/
+*.exe
+*.dll
+*.sys
+*.cat
+*.inf
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+secrets/
+paired-devices.json
