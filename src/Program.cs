@@ -1,5 +1,6 @@
 using DuoView.App;
 using DuoView.Display;
+using DuoView.Streaming;
 
 namespace DuoView;
 
@@ -24,13 +25,16 @@ internal static class Program
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
 
         using var session = new DisplaySession(new ParsecDriver());
-        using var app = new TrayApp(session);
+        using var stream = new StreamHost(session);
+        var server = new WebServer(stream);
+        using var app = new TrayApp(session, stream, server);
         instance.Listen(command =>
         {
             if (command == QuitCommand) app.Quit();
         });
 
         Application.Run(app);
+        Task.Run(async () => await server.DisposeAsync()).Wait(TimeSpan.FromSeconds(2));
         return 0;
     }
 }

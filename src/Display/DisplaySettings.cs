@@ -38,7 +38,7 @@ internal static class DisplaySettings
         return new Rectangle(mode.dmPositionX, mode.dmPositionY, mode.dmPelsWidth, mode.dmPelsHeight);
     }
 
-    public static void SetMode(string device, DisplayMode target)
+    public static bool TrySetMode(string device, DisplayMode target)
     {
         const int width = 0x80000, height = 0x100000, frequency = 0x400000;
         const uint updateRegistry = 1;
@@ -47,30 +47,26 @@ internal static class DisplaySettings
         if (EnumDisplaySettingsW(device, CurrentSettings, ref mode)
             && mode.dmPelsWidth == target.Width
             && mode.dmPelsHeight == target.Height
-            && mode.dmDisplayFrequency == target.Hz) return;
+            && mode.dmDisplayFrequency == target.Hz) return true;
 
         mode = NewMode();
         mode.dmFields = width | height | frequency;
         mode.dmPelsWidth = target.Width;
         mode.dmPelsHeight = target.Height;
         mode.dmDisplayFrequency = target.Hz;
-
-        var result = ChangeDisplaySettingsExW(device, ref mode, 0, updateRegistry, 0);
-        if (result != 0) throw new InvalidOperationException($"Windows rejected {target} (code {result}).");
+        return ChangeDisplaySettingsExW(device, ref mode, 0, updateRegistry, 0) == 0;
     }
 
     /// <summary>Extends the desktop if Windows left the monitor off or mirrored the main screen.</summary>
-    public static void EnsureExtended(string device)
+    public static bool TryExtend(string device)
     {
         const uint topologyExtend = 0x4, apply = 0x80;
 
-        if (IsExtended(device)) return;
+        if (IsExtended(device)) return true;
+        if (SetDisplayConfig(0, 0, 0, 0, topologyExtend | apply) != 0) return false;
 
-        var result = SetDisplayConfig(0, 0, 0, 0, topologyExtend | apply);
-        if (result != 0) throw new InvalidOperationException($"Could not extend the desktop (code {result}).");
-
-        for (var i = 0; i < 40 && !IsExtended(device); i++) Thread.Sleep(50);
-        if (!IsExtended(device)) throw new TimeoutException("Windows did not extend the desktop.");
+        for (var i = 0; i < 20 && !IsExtended(device); i++) Thread.Sleep(50);
+        return IsExtended(device);
     }
 
     private static bool IsExtended(string device)

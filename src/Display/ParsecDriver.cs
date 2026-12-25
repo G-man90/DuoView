@@ -16,6 +16,7 @@ internal sealed class ParsecDriver : IVirtualDisplayDriver
     private const uint IoctlPing = 0x0022A00C;
     private static readonly Guid InterfaceId = new("00b41627-04c4-429e-a26e-0265cf50c8fa");
     private static readonly TimeSpan PingInterval = TimeSpan.FromMilliseconds(100);
+    private const int PingsPerCheck = 20;
     private static readonly TimeSpan PlugTimeout = TimeSpan.FromSeconds(8);
 
     public string Name => "Parsec VDD";
@@ -66,10 +67,13 @@ internal sealed class ParsecDriver : IVirtualDisplayDriver
         private readonly SafeFileHandle _pings;
         private readonly ManualResetEventSlim _stop = new();
         private readonly Thread _pinger;
-        private readonly int _index;
+        private readonly List<string> _others;
+        private readonly int _index = -1;
+        private volatile bool _plugged;
         private int _disposed;
 
-        public string DeviceName { get; } = "";
+        /// <summary>Looked up each time, because Windows can rename a monitor after it arrives.</summary>
+        public string? DeviceName => Monitors().Except(_others).FirstOrDefault();
 
         public event Action? Lost;
 
@@ -81,22 +85,20 @@ internal sealed class ParsecDriver : IVirtualDisplayDriver
             {
                 IsBackground = true,
                 Name = "Display keep-alive",
-                Priority = ThreadPriority.AboveNormal
+                Priority = ThreadPriority.Highest
             };
 
-            var before = Monitors();
-            _index = Send(_commands, IoctlAdd, [], returnsValue: true);
+            _others = Monitors();
             _pinger.Start();
 
             try
             {
+                _index = Add();
                 if (_index < 0) throw new InvalidOperationException("The driver refused to add a monitor.");
 
-                string? added = null;
-                if (!WaitFor(() => (added = Monitors().Except(before).FirstOrDefault()) is not null, PlugTimeout))
+                if (!WaitFor(() => DeviceName is not null, PlugTimeout))
                     throw new TimeoutException("Windows did not detect the virtual monitor.");
-
-                DeviceName = added!;
+                _plugged = true;
             }
             catch
             {
@@ -105,12 +107,39 @@ internal sealed class ParsecDriver : IVirtualDisplayDriver
             }
         }
 
+        /// <summary>The driver refuses new monitors for a moment after removing one.</summary>
+        private int Add()
+        {
+            var deadline = Environment.TickCount64 + (long)PlugTimeout.TotalMilliseconds;
+            while (true)
+            {
+                try
+                {
+                    return Send(_commands, IoctlAdd, [], returnsValue: true);
+                }
+                catch (Win32Exception) when (Environment.TickCount64 < deadline)
+                {
+                    Thread.Sleep(200);
+                }
+            }
+        }
+
         private void Ping()
         {
             try
             {
-                do Send(_pings, IoctlPing, [], returnsValue: false);
-                while (!_stop.Wait(PingInterval));
+                var missing = 0;
+                for (var count = 1; ; count++)
+                {
+                    Send(_pings, IoctlPing, [], returnsValue: false);
+                    if (_stop.Wait(PingInterval)) return;
+
+                    if (count % PingsPerCheck != 0 || !_plugged) continue;
+                    missing = DeviceName is not null ? 0 : missing + 1;
+                    if (missing < 2) continue;
+                    Lost?.Invoke();
+                    return;
+                }
             }
             catch (Win32Exception)
             {

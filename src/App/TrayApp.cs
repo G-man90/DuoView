@@ -1,20 +1,32 @@
 using System.Diagnostics;
 using DuoView.Display;
+using DuoView.Network;
+using DuoView.Streaming;
 
 namespace DuoView.App;
 
 internal sealed class TrayApp : ApplicationContext
 {
     private readonly DisplaySession _session;
+    private readonly StreamHost _stream;
+    private readonly WebServer _server;
+    private readonly SoftApHost _hotspot = new();
     private readonly SynchronizationContext _ui;
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _connect;
     private readonly ToolStripMenuItem _disconnect;
+    private ConnectWindow? _window;
+    private bool _connected;
 
-    public TrayApp(DisplaySession session)
+    public TrayApp(DisplaySession session, StreamHost stream, WebServer server)
     {
-        _session = session;
+        (_session, _stream, _server) = (session, stream, server);
         _ui = SynchronizationContext.Current!;
+        _stream.StreamingChanged += streaming => _ui.Post(_ =>
+        {
+            ShowState(_connected);
+            if (streaming) _window?.Close();
+        }, null);
         _session.Lost += () => _ui.Post(_ =>
         {
             ShowState(connected: false);
@@ -26,6 +38,8 @@ internal sealed class TrayApp : ApplicationContext
 
         var menu = new ContextMenuStrip();
         menu.Items.AddRange([
+            new ToolStripMenuItem("Connect iPad...", null, (_, _) => ShowWindow()),
+            new ToolStripSeparator(),
             _connect,
             _disconnect,
             new ToolStripMenuItem("Windows display settings", null, (_, _) => OpenDisplaySettings()),
@@ -34,8 +48,35 @@ internal sealed class TrayApp : ApplicationContext
         ]);
 
         _icon = new NotifyIcon { Icon = SystemIcons.Application, ContextMenuStrip = menu, Visible = true };
+        _icon.DoubleClick += (_, _) => ShowWindow();
         ShowState(connected: false);
-        _ = ConnectAsync();
+        _ = StartAsync();
+    }
+
+    private async Task StartAsync()
+    {
+        await ConnectAsync();
+        try
+        {
+            await _server.StartAsync();
+            ShowWindow();
+        }
+        catch (Exception ex)
+        {
+            Notify(ex.Message, ToolTipIcon.Error);
+        }
+    }
+
+    private void ShowWindow()
+    {
+        if (_server.Port == 0) return;
+        if (_window is null)
+        {
+            _window = new ConnectWindow(_server, _hotspot);
+            _window.FormClosed += (_, _) => _window = null;
+            _window.Show();
+        }
+        _window.Activate();
     }
 
     public void Quit() => _ui.Post(_ => ExitThread(), null);
@@ -68,9 +109,12 @@ internal sealed class TrayApp : ApplicationContext
 
     private void ShowState(bool connected)
     {
+        _connected = connected;
         _connect.Enabled = !connected;
         _disconnect.Enabled = connected;
-        _icon.Text = connected ? "DuoView: display connected" : "DuoView: no display";
+        _icon.Text = !connected ? "DuoView: no display"
+            : _stream.IsStreaming ? "DuoView: iPad connected"
+            : "DuoView: waiting for the iPad";
     }
 
     private void Notify(string message, ToolTipIcon kind) => _icon.ShowBalloonTip(3000, "DuoView", message, kind);
@@ -81,7 +125,10 @@ internal sealed class TrayApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         _icon.Visible = false;
+        _window?.Close();
+        _stream.Dispose();
         _session.Dispose();
+        _hotspot.Dispose();
         base.ExitThreadCore();
     }
 

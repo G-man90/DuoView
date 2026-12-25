@@ -11,7 +11,7 @@ internal interface IVirtualDisplayDriver
 internal interface IVirtualMonitor : IDisposable
 {
     /// <summary>GDI name such as \\.\DISPLAY5.</summary>
-    string DeviceName { get; }
+    string? DeviceName { get; }
 
     /// <summary>Raised on a background thread if the driver drops the monitor.</summary>
     event Action? Lost;

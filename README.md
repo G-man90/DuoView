@@ -5,8 +5,8 @@ or the laptop's own hotspot. No internet, cloud or accounts.
 
 ## Status
 
-Phase 1 of 6: the virtual monitor connects, accepts windows, and goes away when
-DuoView quits or is killed. Nothing is streamed to the iPad yet.
+Phase 2 of 6: the virtual monitor streams to Safari on the iPad. The mouse
+pointer is not shown there yet, and touch does nothing yet.
 
 ## Requirements
 
@@ -22,6 +22,38 @@ dotnet run -c Release
 
 DuoView lives in the notification area and connects the display on launch. It
 does not need administrator rights. `DuoView.exe --quit` closes a running copy.
+The first build downloads libdatachannel from GitHub and checks its SHA-256.
+
+## Connect the iPad
+
+1. Scan the code DuoView shows. If the network keeps devices apart, press
+   **Use laptop hotspot** and scan both codes. Neither way needs internet.
+2. Safari warns that the connection is not private, because the laptop made its
+   own certificate. Tap **Show Details**, then **visit this website**.
+3. Tap **Start**. Tap the picture for **Full screen** and **Stats**.
+
+You can switch to other iPad apps and come back. iPadOS pauses the page while it
+is hidden, and it reconnects when you return.
+
+If Windows Firewall asks about DuoView, allow it, or the iPad cannot reach it.
+
+## Security
+
+Video is encrypted by WebRTC and the page by HTTPS. The code holds a key that
+changes every time DuoView starts, and requests without it are refused. Pairing
+each device comes in phase 5.
+
+## Performance
+
+Measured with headless Chrome on the same laptop (i7-7600U, HD 620), 1440 x 1080,
+constant scrolling. Network time to a real iPad is not included.
+
+| Target | Received | DuoView CPU | Drawn to displayed, median |
+|---|---|---|---|
+| 30 FPS | 30 FPS | 5-7% | 69 ms |
+| 60 FPS | 28-40 FPS | 6-8% | 61 ms |
+
+30 FPS is the default. The browser shared the same processor during these runs.
 
 ## Layout
 
@@ -31,6 +63,15 @@ src/Display/ParsecDriver.cs           the only driver-specific code
 src/Display/DisplaySession.cs         owns the monitor and picks its mode
 src/Display/DisplayMode.cs            matches a mode to any screen shape
 src/Display/DisplaySettings.cs        Windows display configuration
-src/App/                              tray icon and single instance
+src/Video/                            capture, conversion and H.264 encoding
+src/Streaming/                        HTTPS server and WebRTC connection
+src/Network/                          hotspot, addresses, codes, certificate
+src/App/                              tray icon, connect window, single instance
+web/                                  the page the iPad opens
 scripts/install-driver.ps1            signature check, resolutions, install
 ```
+
+## Third-party code
+
+libdatachannel (MPL-2.0) with its bundled libraries, whose licences are copied to
+`licenses/` in the build output. Vortice.Windows and QRCoder (MIT).

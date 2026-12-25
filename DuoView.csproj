@@ -12,6 +12,40 @@
     <AssemblyName>DuoView</AssemblyName>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <DefaultItemExcludes>$(DefaultItemExcludes);lib\**</DefaultItemExcludes>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="QRCoder" Version="1.8.0" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.9.0" />
+    <PackageReference Include="Vortice.MediaFoundation" Version="3.9.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="web\**" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <LibVersion>0.25.0</LibVersion>
+    <LibFolder>$(MSBuildProjectDirectory)\lib\libdatachannel-v$(LibVersion)-windows-x64\</LibFolder>
+    <LibArchive>libdatachannel-v$(LibVersion)-windows-x64.zip</LibArchive>
+  </PropertyGroup>
+
+  <Target Name="GetLibDataChannel" BeforeTargets="AssignTargetPaths">
+    <DownloadFile Condition="!Exists('$(LibFolder)')" DestinationFolder="lib"
+                  SourceUrl="https://github.com/paullouisageneau/libdatachannel/releases/download/v$(LibVersion)/$(LibArchive)" />
+    <VerifyFileHash Condition="!Exists('$(LibFolder)')" File="lib\$(LibArchive)"
+                    Hash="9b7b0bc1446af329290adccde2bc17034991b09ec23321e64115ac8fd9330e52" />
+    <Unzip Condition="!Exists('$(LibFolder)')" SourceFiles="lib\$(LibArchive)" DestinationFolder="lib" />
+    <ItemGroup>
+      <LibLicense Include="$(LibFolder)share\licenses\*.txt;$(LibFolder)LICENSE" />
+      <None Include="$(LibFolder)bin\datachannel.dll" Link="datachannel.dll" CopyToOutputDirectory="PreserveNewest" />
+      <None Include="@(LibLicense)" Link="licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>
