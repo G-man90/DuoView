@@ -44,6 +44,7 @@ One click picks where sound plays: in the DuoView window, in the tray menu, or o
 the iPad. It moves all of the laptop's sound, not one window's. While it plays on
 the iPad the laptop is muted, and it is unmuted when you switch back, when the
 iPad leaves or when DuoView quits. After a crash, the next start unmutes it.
+Changing the laptop's volume does not unmute it. Use the iPad's volume buttons.
 
 ## Security
 

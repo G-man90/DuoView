@@ -4,7 +4,7 @@ using NAudio.CoreAudioApi;
 namespace DuoView.Audio;
 
 /// <summary>
-/// Mutes speakers until disposed. A note on disk lets the next start unmute them
+/// Keeps speakers muted until disposed. A note on disk lets the next start unmute them
 /// if DuoView was killed, so the laptop is never left silent.
 /// </summary>
 internal sealed class SpeakerMute : IDisposable
@@ -12,18 +12,36 @@ internal sealed class SpeakerMute : IDisposable
     private static readonly string Note = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DuoView", "muted.txt");
 
-    private readonly MMDevice? _speakers;
+    private readonly MMDevice _speakers;
+    private volatile bool _unmuted;
+    private bool _restore;
 
-    private SpeakerMute(MMDevice? speakers) => _speakers = speakers;
-
-    public static SpeakerMute Apply(MMDevice speakers)
+    public SpeakerMute(MMDevice speakers)
     {
-        if (speakers.AudioEndpointVolume.Mute) return new SpeakerMute(null);
+        _speakers = speakers;
+        _unmuted = !speakers.AudioEndpointVolume.Mute;
+        speakers.AudioEndpointVolume.OnVolumeNotification += OnVolumeChanged;
+        Hold();
+    }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(Note)!);
-        File.WriteAllText(Note, speakers.ID);
-        speakers.AudioEndpointVolume.Mute = true;
-        return new SpeakerMute(speakers);
+    /// <summary>Mutes again if something unmuted the speakers, as Windows does when the volume goes up.</summary>
+    public void Hold()
+    {
+        if (!_unmuted) return;
+        _unmuted = false;
+        if (!_restore)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Note)!);
+            File.WriteAllText(Note, _speakers.ID);
+            _restore = true;
+        }
+        _speakers.AudioEndpointVolume.Mute = true;
+    }
+
+    private void OnVolumeChanged(AudioVolumeNotificationData change)
+    {
+        // Windows forbids changing the volume from inside this callback.
+        if (!change.Muted) _unmuted = true;
     }
 
     public static void Recover()
@@ -44,9 +62,10 @@ internal sealed class SpeakerMute : IDisposable
 
     public void Dispose()
     {
-        if (_speakers is null) return;
         try
         {
+            _speakers.AudioEndpointVolume.OnVolumeNotification -= OnVolumeChanged;
+            if (!_restore) return;
             _speakers.AudioEndpointVolume.Mute = false;
             File.Delete(Note);
         }

@@ -68,7 +68,7 @@ internal sealed class SoundRelay : IDisposable
         encoder.Bitrate = Bitrate;
         encoder.Complexity = 5;
 
-        using var mute = SpeakerMute.Apply(speakers);
+        using var mute = new SpeakerMute(speakers);
         client.Start();
 
         var pending = new float[FrameSamples * Channels];
@@ -79,6 +79,7 @@ internal sealed class SoundRelay : IDisposable
 
         while (!_stop.WaitOne(PollMs))
         {
+            mute.Hold();
             while (capture.GetNextPacketSize() > 0)
             {
                 var source = capture.GetBuffer(out var frames, out var state);
