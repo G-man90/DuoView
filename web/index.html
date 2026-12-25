@@ -10,6 +10,8 @@
 </head>
 <body>
   <video id="screen" autoplay muted playsinline disablepictureinpicture disableremoteplayback></video>
+  <img id="pointer" alt="" hidden>
+  <audio id="sound" autoplay></audio>
   <div id="stats" hidden></div>
   <main id="panel">
     <h1>DuoView</h1>
@@ -17,6 +19,7 @@
     <button id="start">Start</button>
   </main>
   <nav id="tools" hidden>
+    <button id="toggle-sound">Sound: laptop</button>
     <button id="full">Full screen</button>
     <button id="toggle-stats">Stats</button>
   </nav>

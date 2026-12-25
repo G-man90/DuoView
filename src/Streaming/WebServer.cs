@@ -91,6 +91,13 @@ internal sealed class WebServer(StreamHost stream) : IAsyncDisposable
 
         app.MapPost("/api/session", (Delegate)CreateSessionAsync);
         app.MapPost("/api/session/{id}/answer", AnswerAsync);
+        app.MapPost("/api/sound", async (HttpRequest request) =>
+        {
+            var sound = await request.ReadFromJsonAsync<SoundRequest>();
+            if (sound is null) return Results.BadRequest();
+            stream.SoundOnViewer = sound.OnViewer;
+            return Results.NoContent();
+        });
         return app;
     }
 
@@ -138,5 +145,6 @@ internal sealed class WebServer(StreamHost stream) : IAsyncDisposable
     }
 
     private sealed record ScreenRequest(int Width, int Height);
+    private sealed record SoundRequest(bool OnViewer);
     private sealed record AnswerRequest(string Sdp);
 }

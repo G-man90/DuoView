@@ -2,6 +2,8 @@
 
 const $ = (id) => document.getElementById(id);
 const video = $('screen');
+const sound = $('sound');
+const pointer = $('pointer');
 const key = location.hash.slice(1);
 
 const RETRY_MS = 1500;
@@ -18,6 +20,8 @@ let wakeLock = null;
 let host = {};
 let previous = null;
 let lastHeard = 0;
+let cursor = null;
+let shapes = new Map();
 
 function show(message, canStart = false) {
   $('message').textContent = message;
@@ -58,6 +62,9 @@ function close() {
   peer?.close();
   peer = null;
   previous = null;
+  cursor = null;
+  shapes = new Map();
+  pointer.hidden = true;
 }
 
 function retry(message) {
@@ -74,15 +81,29 @@ async function connect() {
   connection.ontrack = ({ receiver, streams, track }) => {
     if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
     if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
-    video.srcObject = streams[0] || new MediaStream([track]);
-    video.play().catch(() => {});
+    const player = track.kind === 'audio' ? sound : video;
+    if (track.kind === 'audio') receiver.jitterBufferTarget = null;
+    player.srcObject = streams[0] || new MediaStream([track]);
+    player.play().catch(() => {});
   };
 
   connection.ondatachannel = ({ channel }) => {
     channel.onmessage = ({ data }) => {
+      if (connection !== peer) return;
       lastHeard = performance.now();
       const message = JSON.parse(data);
-      if (message.type === 'stats') host = message;
+      if (channel.label === 'cursor') {
+        const [sequence, x, y, shape] = message;
+        if (cursor && sequence < cursor.sequence) return;
+        cursor = { sequence, x, y, shape };
+        drawCursor();
+      } else if (message.type === 'cursor') {
+        shapes.set(message.id, message);
+        drawCursor();
+      } else if (message.type === 'stats') {
+        host = message;
+        showSound();
+      }
     };
   };
 
@@ -108,7 +129,9 @@ async function connect() {
     });
     if (connection !== peer) return;
     await connection.setRemoteDescription({ type: 'offer', sdp: session.sdp });
-    await connection.setLocalDescription(await connection.createAnswer());
+    const answer = await connection.createAnswer();
+    answer.sdp = answer.sdp.replace(/useinbandfec=1(?!;stereo)/, 'useinbandfec=1;stereo=1');
+    await connection.setLocalDescription(answer);
     await gathered(connection);
     if (connection !== peer) return;
     await post(`/api/session/${session.id}/answer`, { sdp: connection.localDescription.sdp });
@@ -117,6 +140,26 @@ async function connect() {
     const offline = error instanceof TypeError || error.name === 'TimeoutError';
     retry(offline ? 'Cannot reach the laptop. Check that both are on the same network.' : error.message);
   }
+}
+
+/** The cursor arrives apart from the video, so it is drawn on top at the same scale. */
+function drawCursor() {
+  const shape = cursor && shapes.get(cursor.shape);
+  pointer.hidden = !shape || !video.videoWidth;
+  if (pointer.hidden) return;
+
+  if (pointer.dataset.shape !== `${shape.id}`) {
+    pointer.dataset.shape = shape.id;
+    pointer.src = `data:image/png;base64,${shape.png}`;
+  }
+  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  const left = (video.clientWidth - video.videoWidth * scale) / 2 + (cursor.x - shape.x) * scale;
+  const top = (video.clientHeight - video.videoHeight * scale) / 2 + (cursor.y - shape.y) * scale;
+  pointer.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+}
+
+function showSound() {
+  $('toggle-sound').textContent = host.soundOnViewer ? 'Sound: this screen' : 'Sound: laptop';
 }
 
 async function keepAwake() {
@@ -138,6 +181,7 @@ function resume() {
     return;
   }
   video.play().catch(() => {});
+  sound.play().catch(() => {});
   const returned = performance.now();
   const connection = peer;
   setTimeout(() => {
@@ -188,6 +232,8 @@ async function measure() {
 $('start').addEventListener('click', () => {
   active = true;
   show('Connecting…');
+  // Safari only allows sound later if playback was first asked for during a tap.
+  sound.play().catch(() => {});
   keepAwake();
   connect();
 });
@@ -199,12 +245,27 @@ $('full').addEventListener('click', () => {
   else (root.requestFullscreen || root.webkitRequestFullscreen)?.call(root);
 });
 
+$('toggle-sound').addEventListener('click', async () => {
+  sound.play().catch(() => {});
+  const onViewer = !host.soundOnViewer;
+  try {
+    await post('/api/sound', { onViewer });
+    host.soundOnViewer = onViewer;
+    showSound();
+  } catch {
+    // The label keeps showing what the laptop last reported.
+  }
+});
+
 $('toggle-stats').addEventListener('click', () => {
   $('stats').hidden = !$('stats').hidden;
   previous = null;
 });
 
 document.addEventListener('pointerdown', showTools);
+document.addEventListener('click', () => { if (active && sound.paused) sound.play().catch(() => {}); });
+window.addEventListener('resize', drawCursor);
+video.addEventListener('resize', drawCursor);
 document.addEventListener('visibilitychange', resume);
 window.addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
 setInterval(measure, 1000);

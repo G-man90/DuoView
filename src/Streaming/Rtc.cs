@@ -45,6 +45,16 @@ internal static unsafe partial class Rtc
         public byte ColorPrimaries, ColorTransfer, ColorMatrix;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ChannelInit
+    {
+        public byte Unordered, Unreliable;
+        public uint MaxPacketLifeTime, MaxRetransmits;
+        public nint Protocol;
+        public byte Negotiated, ManualStream;
+        public ushort Stream;
+    }
+
     public static int Check(int result) =>
         result >= 0 ? result : throw new InvalidOperationException($"WebRTC call failed (code {result}).");
 
@@ -82,10 +92,16 @@ internal static unsafe partial class Rtc
     public static partial int rtcCreateDataChannel(int peer, string label);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int rtcCreateDataChannelEx(int peer, string label, in ChannelInit init);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int rtcAddTrack(int peer, string description);
 
     [LibraryImport(Library)]
     public static partial int rtcSetH264Packetizer(int track, in PacketizerInit init);
+
+    [LibraryImport(Library)]
+    public static partial int rtcSetOpusPacketizer(int track, in PacketizerInit init);
 
     [LibraryImport(Library)]
     public static partial int rtcChainRtcpSrReporter(int track);

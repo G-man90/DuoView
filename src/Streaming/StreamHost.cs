@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DuoView.Audio;
 using DuoView.Display;
 using DuoView.Video;
 
@@ -12,6 +13,9 @@ internal sealed class StreamHost : IDisposable
     private readonly Lock _gate = new();
     private ViewerConnection? _viewer;
     private VideoPipeline? _pipeline;
+    private CursorTracker? _cursor;
+    private SoundRelay? _sound;
+    private bool _soundOnViewer;
     private bool _disposed;
 
     public int Fps { get; init; } = 30;
@@ -20,7 +24,25 @@ internal sealed class StreamHost : IDisposable
 
     public bool IsStreaming { get { lock (_gate) return _pipeline is not null; } }
 
+    /// <summary>Whether sound plays on the viewer. Without a viewer it always plays on the laptop.</summary>
+    public bool SoundOnViewer
+    {
+        get { lock (_gate) return _soundOnViewer; }
+        set
+        {
+            lock (_gate)
+            {
+                if (_soundOnViewer == value) return;
+                _soundOnViewer = value;
+                UpdateSound();
+            }
+            SendStats();
+            SoundChanged?.Invoke();
+        }
+    }
+
     public event Action<bool>? StreamingChanged;
+    public event Action? SoundChanged;
 
     public StreamHost(DisplaySession display)
     {
@@ -70,7 +92,11 @@ internal sealed class StreamHost : IDisposable
         {
             if (viewer != _viewer) return;
             if (state == Rtc.PeerState.Connected && _pipeline is null)
+            {
                 _pipeline = new VideoPipeline(() => _display.DeviceName, Fps, Bitrate, SoftwareEncoder, viewer.SendFrame);
+                _cursor = new CursorTracker(() => _display.DeviceName, viewer.SendCursor, shape => SendShape(viewer, shape));
+                UpdateSound();
+            }
             else if (state != Rtc.PeerState.Disconnected && state < Rtc.PeerState.Failed)
                 return;
         }
@@ -79,6 +105,26 @@ internal sealed class StreamHost : IDisposable
         else if (state == Rtc.PeerState.Disconnected) StopPipeline();
         else CloseViewer();
     }
+
+    private void UpdateSound()
+    {
+        if (_soundOnViewer && _pipeline is not null && _viewer is { } viewer) _sound ??= new SoundRelay(viewer.SendSound);
+        else
+        {
+            _sound?.Dispose();
+            _sound = null;
+        }
+    }
+
+    private static bool SendShape(ViewerConnection viewer, CursorShape shape) =>
+        viewer.SendControl(JsonSerializer.Serialize(new
+        {
+            type = "cursor",
+            id = shape.Id,
+            x = shape.HotspotX,
+            y = shape.HotspotY,
+            png = Convert.ToBase64String(shape.Png)
+        }));
 
     private void SendStats()
     {
@@ -91,7 +137,8 @@ internal sealed class StreamHost : IDisposable
                 type = "stats",
                 frames = stats.Frames,
                 encodeMs = Math.Round(stats.EncodeMs, 1),
-                encoder = stats.Encoder
+                encoder = stats.Encoder,
+                soundOnViewer = _soundOnViewer
             }));
         }
     }
@@ -99,8 +146,15 @@ internal sealed class StreamHost : IDisposable
     private void StopPipeline()
     {
         VideoPipeline? pipeline;
-        lock (_gate) (pipeline, _pipeline) = (_pipeline, null);
+        CursorTracker? cursor;
+        lock (_gate)
+        {
+            (pipeline, _pipeline) = (_pipeline, null);
+            (cursor, _cursor) = (_cursor, null);
+            UpdateSound();
+        }
         if (pipeline is null) return;
+        cursor?.Dispose();
         pipeline.Dispose();
         StreamingChanged?.Invoke(false);
     }

@@ -5,8 +5,8 @@ or the laptop's own hotspot. No internet, cloud or accounts.
 
 ## Status
 
-Phase 2 of 6: the virtual monitor streams to Safari on the iPad. The mouse
-pointer is not shown there yet, and touch does nothing yet.
+Phase 3 of 6: the virtual monitor streams to Safari on the iPad with the mouse
+pointer and, if you want, sound. Touch does nothing yet.
 
 ## Requirements
 
@@ -26,20 +26,28 @@ The first build downloads libdatachannel from GitHub and checks its SHA-256.
 
 ## Connect the iPad
 
-1. Scan the code DuoView shows. If the network keeps devices apart, press
-   **Use laptop hotspot** and scan both codes. Neither way needs internet.
+1. Scan the code DuoView shows. If the network keeps devices apart, choose
+   **Laptop hotspot**, then scan the code for each step. Neither way needs
+   internet.
 2. Safari warns that the connection is not private, because the laptop made its
    own certificate. Tap **Show Details**, then **visit this website**.
-3. Tap **Start**. Tap the picture for **Full screen** and **Stats**.
+3. Tap **Start**. Tap the picture for sound, **Full screen** and **Stats**.
 
 You can switch to other iPad apps and come back. iPadOS pauses the page while it
 is hidden, and it reconnects when you return.
 
 If Windows Firewall asks about DuoView, allow it, or the iPad cannot reach it.
 
+## Sound
+
+One click picks where sound plays: in the DuoView window, in the tray menu, or on
+the iPad. It moves all of the laptop's sound, not one window's. While it plays on
+the iPad the laptop is muted, and it is unmuted when you switch back, when the
+iPad leaves or when DuoView quits. After a crash, the next start unmutes it.
+
 ## Security
 
-Video is encrypted by WebRTC and the page by HTTPS. The code holds a key that
+Video, sound and the pointer are encrypted by WebRTC and the page by HTTPS. The code holds a key that
 changes every time DuoView starts, and requests without it are refused. Pairing
 each device comes in phase 5.
 
@@ -63,7 +71,8 @@ src/Display/ParsecDriver.cs           the only driver-specific code
 src/Display/DisplaySession.cs         owns the monitor and picks its mode
 src/Display/DisplayMode.cs            matches a mode to any screen shape
 src/Display/DisplaySettings.cs        Windows display configuration
-src/Video/                            capture, conversion and H.264 encoding
+src/Video/                            capture, H.264 encoding and the mouse pointer
+src/Audio/                            sends sound and mutes the laptop
 src/Streaming/                        HTTPS server and WebRTC connection
 src/Network/                          hotspot, addresses, codes, certificate
 src/App/                              tray icon, connect window, single instance
@@ -74,4 +83,5 @@ scripts/install-driver.ps1            signature check, resolutions, install
 ## Third-party code
 
 libdatachannel (MPL-2.0) with its bundled libraries, whose licences are copied to
-`licenses/` in the build output. Vortice.Windows and QRCoder (MIT).
+`licenses/` in the build output. Vortice.Windows, QRCoder and NAudio (MIT).
+Concentus (BSD-style).

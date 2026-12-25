@@ -15,6 +15,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _connect;
     private readonly ToolStripMenuItem _disconnect;
+    private readonly ToolStripMenuItem _laptopSound;
+    private readonly ToolStripMenuItem _viewerSound;
+    private readonly Icon _picture = Theme.AppIcon();
     private ConnectWindow? _window;
     private bool _connected;
 
@@ -27,6 +30,7 @@ internal sealed class TrayApp : ApplicationContext
             ShowState(_connected);
             if (streaming) _window?.Close();
         }, null);
+        _stream.SoundChanged += () => _ui.Post(_ => ShowSound(), null);
         _session.Lost += () => _ui.Post(_ =>
         {
             ShowState(connected: false);
@@ -36,9 +40,15 @@ internal sealed class TrayApp : ApplicationContext
         _connect = new ToolStripMenuItem("Connect display", null, async (_, _) => await ConnectAsync());
         _disconnect = new ToolStripMenuItem("Disconnect display", null, async (_, _) => await DisconnectAsync());
 
+        _laptopSound = new ToolStripMenuItem("Sound on laptop", null, (_, _) => _stream.SoundOnViewer = false);
+        _viewerSound = new ToolStripMenuItem("Sound on second screen", null, (_, _) => _stream.SoundOnViewer = true);
+
         var menu = new ContextMenuStrip();
         menu.Items.AddRange([
-            new ToolStripMenuItem("Connect iPad...", null, (_, _) => ShowWindow()),
+            new ToolStripMenuItem("Open DuoView", null, (_, _) => ShowWindow()),
+            new ToolStripSeparator(),
+            _laptopSound,
+            _viewerSound,
             new ToolStripSeparator(),
             _connect,
             _disconnect,
@@ -47,9 +57,10 @@ internal sealed class TrayApp : ApplicationContext
             new ToolStripMenuItem("Quit", null, (_, _) => ExitThread())
         ]);
 
-        _icon = new NotifyIcon { Icon = SystemIcons.Application, ContextMenuStrip = menu, Visible = true };
+        _icon = new NotifyIcon { Icon = _picture, ContextMenuStrip = menu, Visible = true };
         _icon.DoubleClick += (_, _) => ShowWindow();
         ShowState(connected: false);
+        ShowSound();
         _ = StartAsync();
     }
 
@@ -72,7 +83,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_server.Port == 0) return;
         if (_window is null)
         {
-            _window = new ConnectWindow(_server, _hotspot);
+            _window = new ConnectWindow(_server, _stream, _hotspot, _picture);
             _window.FormClosed += (_, _) => _window = null;
             _window.Show();
         }
@@ -117,6 +128,12 @@ internal sealed class TrayApp : ApplicationContext
             : "DuoView: waiting for the iPad";
     }
 
+    private void ShowSound()
+    {
+        _laptopSound.Checked = !_stream.SoundOnViewer;
+        _viewerSound.Checked = _stream.SoundOnViewer;
+    }
+
     private void Notify(string message, ToolTipIcon kind) => _icon.ShowBalloonTip(3000, "DuoView", message, kind);
 
     private static void OpenDisplaySettings() =>
@@ -138,6 +155,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             _icon.ContextMenuStrip?.Dispose();
             _icon.Dispose();
+            _picture.Dispose();
         }
         base.Dispose(disposing);
     }

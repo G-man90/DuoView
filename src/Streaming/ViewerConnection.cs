@@ -3,6 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using DuoView.Audio;
+using DuoView.Video;
 
 namespace DuoView.Streaming;
 
@@ -13,14 +15,15 @@ namespace DuoView.Streaming;
 /// </summary>
 internal sealed class ViewerConnection : IDisposable
 {
-    private const byte PayloadType = 96, PlayoutDelayExtension = 1;
+    private const byte PayloadType = 96, SoundPayloadType = 111, PlayoutDelayExtension = 1;
     private const int ClockRate = 90_000;
 
     private static readonly ConcurrentDictionary<int, ViewerConnection> ByHandle = new();
 
     private readonly TaskCompletionSource _gathered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly int _peer, _track, _channel;
+    private readonly int _peer, _track, _sound, _channel, _cursor;
     private readonly nint _name;
+    private int _cursorSequence;
     private int _disposed;
 
     public string Id { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
@@ -60,7 +63,20 @@ internal sealed class ViewerConnection : IDisposable
             Rtc.Check(Rtc.rtcChainRtcpNackResponder(_track, 1024));
             Rtc.Check(Rtc.rtcChainPliHandler(_track, &OnKeyframeRequest));
 
+            var soundSsrc = ssrc ^ 0x5A5A5A5A;
+            _sound = Rtc.Check(Rtc.rtcAddTrack(_peer, SoundDescription(soundSsrc)));
+            Rtc.Check(Rtc.rtcSetOpusPacketizer(_sound, new Rtc.PacketizerInit
+            {
+                Ssrc = soundSsrc,
+                Cname = _name,
+                PayloadType = SoundPayloadType,
+                ClockRate = SoundRelay.SampleRate
+            }));
+            Rtc.Check(Rtc.rtcChainRtcpSrReporter(_sound));
+
             _channel = Rtc.Check(Rtc.rtcCreateDataChannel(_peer, "control"));
+            _cursor = Rtc.Check(Rtc.rtcCreateDataChannelEx(_peer, "cursor",
+                new Rtc.ChannelInit { Unordered = 1, Unreliable = 1 }));
         }
         catch
         {
@@ -85,6 +101,20 @@ internal sealed class ViewerConnection : IDisposable
         "a=msid:duoview screen",
         "");
 
+    // A separate media stream, so browsers do not delay the picture to match the sound.
+    private static string SoundDescription(uint ssrc) => string.Join("\r\n",
+        $"m=audio 9 UDP/TLS/RTP/SAVPF {SoundPayloadType}",
+        "c=IN IP4 0.0.0.0",
+        "a=mid:sound",
+        "a=sendonly",
+        "a=rtcp-mux",
+        $"a=rtpmap:{SoundPayloadType} opus/{SoundRelay.SampleRate}/2",
+        $"a=fmtp:{SoundPayloadType} minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1",
+        $"a=ssrc:{ssrc} cname:duoview",
+        $"a=ssrc:{ssrc} msid:duoview-sound sound",
+        "a=msid:duoview-sound sound",
+        "");
+
     public async Task<string> CreateOfferAsync()
     {
         Rtc.Check(Rtc.rtcSetLocalDescription(_peer, "offer"));
@@ -101,11 +131,23 @@ internal sealed class ViewerConnection : IDisposable
         fixed (byte* start = data) Rtc.rtcSendMessage(_track, start, data.Length);
     }
 
-    public unsafe void SendControl(string json)
+    public unsafe void SendSound(ReadOnlySpan<byte> data, TimeSpan time)
     {
-        if (!Rtc.rtcIsOpen(_channel)) return;
-        var bytes = Encoding.UTF8.GetBytes(json + '\0');
-        fixed (byte* start = bytes) Rtc.rtcSendMessage(_channel, start, -1);
+        if (!Rtc.rtcIsOpen(_sound)) return;
+        Rtc.rtcSetTrackRtpTimestamp(_sound, (uint)(ulong)(time.TotalSeconds * SoundRelay.SampleRate));
+        fixed (byte* start = data) Rtc.rtcSendMessage(_sound, start, data.Length);
+    }
+
+    public void SendCursor(CursorPosition cursor) =>
+        SendText(_cursor, $"[{++_cursorSequence},{cursor.X},{cursor.Y},{cursor.Shape}]");
+
+    public bool SendControl(string json) => SendText(_channel, json);
+
+    private static unsafe bool SendText(int channel, string text)
+    {
+        if (!Rtc.rtcIsOpen(channel)) return false;
+        var bytes = Encoding.UTF8.GetBytes(text + '\0');
+        fixed (byte* start = bytes) return Rtc.rtcSendMessage(channel, start, -1) >= 0;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

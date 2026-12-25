@@ -36,6 +36,9 @@ internal sealed class SoftApHost : IDisposable
     /// <summary>Button text for <see cref="FixUri"/>.</summary>
     public string? FixLabel { get; private set; }
 
+    /// <summary>Whether a device has joined.</summary>
+    public bool HasDevices { get { lock (_gate) return _peers.Count > 0; } }
+
     public event Action? Changed;
 
     public void Start(string ssid, string passphrase) => _ = StartAsync(ssid, passphrase);
@@ -158,12 +161,14 @@ internal sealed class SoftApHost : IDisposable
                 if (generation != _generation) { device.Dispose(); return; }
                 _peers.Add(device);
             }
+            Changed?.Invoke();
 
             device.ConnectionStatusChanged += (sender, _) =>
             {
                 if (sender.ConnectionStatus != WiFiDirectConnectionStatus.Disconnected) return;
                 lock (_gate) _peers.Remove(sender);
                 sender.Dispose();
+                Changed?.Invoke();
             };
         }
         catch

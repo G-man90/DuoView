@@ -5,64 +5,96 @@ using DuoView.Streaming;
 
 namespace DuoView.App;
 
-/// <summary>Shows the codes the iPad scans, over the current Wi-Fi or the laptop's own hotspot.</summary>
+/// <summary>Shows the code the iPad scans and where sound plays.</summary>
 internal sealed class ConnectWindow : Form
 {
+    private const int TextWidth = 268;
+
     private readonly WebServer _server;
+    private readonly StreamHost _stream;
     private readonly SoftApHost _hotspot;
     private readonly SynchronizationContext _ui;
 
-    private readonly Label _heading = NewLabel(14, FontStyle.Bold);
-    private readonly Label _message = NewLabel(10);
-    private readonly TableLayoutPanel _codes = new() { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top };
-    private readonly CodePanel _wifi = new();
-    private readonly CodePanel _page = new();
-    private readonly Button _hotspotButton = NewButton();
-    private readonly Button _fixButton = NewButton();
-
-    public ConnectWindow(WebServer server, SoftApHost hotspot)
+    private readonly TabletView _tablet = new() { Bounds = new Rectangle(316, 0, 304, 392) };
+    private readonly Label _title = NewLabel(Theme.Title(16), Theme.Ink);
+    private readonly ChoiceBar _network = new("Network", "Same Wi-Fi", "Laptop hotspot") { Size = new Size(TextWidth, 36) };
+    private readonly ChoiceBar _step = new("Code to show", "1. Join hotspot", "2. Open DuoView") { Size = new Size(TextWidth, 36) };
+    private readonly Label _instructions = NewLabel(Theme.Text(9.5f), Theme.Ink);
+    private readonly Label _note = NewLabel(Theme.Text(8.5f), Theme.Muted);
+    private readonly LinkLabel _fix = new()
     {
-        (_server, _hotspot, _ui) = (server, hotspot, SynchronizationContext.Current!);
+        AutoSize = true,
+        Font = Theme.Text(9.5f),
+        LinkColor = Theme.Lagoon,
+        Margin = new Padding(0, 0, 0, 10)
+    };
+    private readonly ChoiceBar _sound = new("Play sound on", "Laptop", "Second screen") { Size = new Size(TextWidth, 36) };
 
-        Text = "DuoView";
-        Font = new Font("Segoe UI", 10);
-        BackColor = Color.White;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+    private bool _useHotspot, _joined;
+
+    public ConnectWindow(WebServer server, StreamHost stream, SoftApHost hotspot, Icon icon)
+    {
+        (_server, _stream, _hotspot, _ui) = (server, stream, hotspot, SynchronizationContext.Current!);
+        _useHotspot = hotspot.State is SoftApState.Running or SoftApState.Starting;
+        _joined = hotspot.HasDevices;
+
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Padding = new Padding(24);
+        ClientSize = new Size(620, 392);
+        Text = "DuoView";
+        Icon = icon;
+        Font = Theme.Text(9.5f);
+        BackColor = Theme.Paper;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
 
-        _codes.Controls.Add(_wifi, 0, 0);
-        _codes.Controls.Add(_page, 1, 0);
+        var top = NewColumn(new Rectangle(24, 20, TextWidth + 8, 280));
+        _title.Margin = new Padding(0, 0, 0, 12);
+        _network.Margin = new Padding(0, 0, 0, 8);
+        _step.Margin = new Padding(0, 0, 0, 10);
+        top.Controls.AddRange([_title, _network, _step, _instructions, _fix, _note]);
 
-        var note = NewLabel(9);
-        note.ForeColor = Color.FromArgb(90, 90, 90);
-        note.Text = "Safari will say the connection is not private, because this laptop made its own certificate. " +
-                    "Tap Show Details, then visit this website.";
+        var bottom = NewColumn(new Rectangle(24, 308, TextWidth + 8, 66));
+        var soundLabel = NewLabel(Theme.Text(9.5f), Theme.Ink);
+        soundLabel.Text = "Play sound on";
+        soundLabel.Margin = new Padding(0, 0, 0, 6);
+        _sound.Margin = Padding.Empty;
+        bottom.Controls.AddRange([soundLabel, _sound]);
+        Controls.AddRange([top, bottom, _tablet]);
 
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top };
-        buttons.Controls.AddRange([_hotspotButton, _fixButton]);
-
-        var layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill };
-        layout.Controls.AddRange([_heading, _message, _codes, note, buttons]);
-        Controls.Add(layout);
-
-        _hotspotButton.Click += (_, _) => ToggleHotspot();
-        _fixButton.Click += (_, _) => Open(_hotspot.FixUri);
-        _hotspot.Changed += RefreshSoon;
+        _network.Picked += UseHotspot;
+        _step.Picked += step => { _joined = step == 1; ShowState(); };
+        _sound.Picked += choice => _stream.SoundOnViewer = choice == 1;
+        _fix.LinkClicked += (_, _) => Open(_hotspot.FixUri);
+        _hotspot.Changed += OnHotspotChanged;
+        _stream.StreamingChanged += OnStreamingChanged;
+        _stream.SoundChanged += RefreshSoon;
         NetworkChange.NetworkAddressChanged += OnAddressChanged;
 
         ShowState();
+        ResumeLayout(true);
     }
 
-    private void ToggleHotspot()
+    private void UseHotspot(int choice)
     {
-        if (_hotspot.State is SoftApState.Running or SoftApState.Starting) _hotspot.Stop();
-        else _hotspot.Start(Secrets.Ssid(), Secrets.Passphrase());
+        _useHotspot = choice == 1;
+        _joined = false;
+        if (!_useHotspot) _hotspot.Stop();
+        else if (_hotspot.State is SoftApState.Stopped or SoftApState.Failed)
+            _hotspot.Start(Secrets.Ssid(), Secrets.Passphrase());
+        ShowState();
     }
+
+    private void OnHotspotChanged() => _ui.Post(_ =>
+    {
+        if (IsDisposed) return;
+        if (_hotspot.HasDevices) _joined = true;
+        ShowState();
+    }, null);
+
+    private void OnStreamingChanged(bool streaming) => RefreshSoon();
 
     private void OnAddressChanged(object? sender, EventArgs e) => RefreshSoon();
 
@@ -70,39 +102,58 @@ internal sealed class ConnectWindow : Form
 
     private void ShowState()
     {
-        var hosting = _hotspot.State == SoftApState.Running;
-        var address = hosting ? NetworkProbe.HotspotAddress
-            : NetworkProbe.Addresses().FirstOrDefault(a => !a.IsVirtual)?.Ip;
+        var streaming = _stream.IsStreaming;
+        var hosting = _useHotspot && _hotspot.State == SoftApState.Running;
 
-        SuspendLayout();
-        _heading.Text = "Connect your iPad";
-        _message.Text = _hotspot.State switch
-        {
-            SoftApState.Running => "Scan both codes with the iPad camera, in order. No internet is needed.",
-            SoftApState.Starting => "Starting the laptop hotspot...",
-            SoftApState.Failed => _hotspot.Error,
-            _ when address is null => "This laptop is not on a network. Use the laptop hotspot.",
-            _ => "Scan with the iPad camera while both are on the same Wi-Fi. " +
-                 "If the page does not open, as on many school networks, use the laptop hotspot."
-        };
+        _title.Text = streaming ? "Your iPad is connected" : "Connect your iPad";
+        _network.Visible = !streaming;
+        _network.Show(_useHotspot ? 1 : 0);
+        _step.Visible = hosting && !streaming;
+        _step.Show(_joined ? 1 : 0);
+        _fix.Visible = !streaming && _useHotspot && _hotspot is { State: SoftApState.Failed, FixUri: not null };
+        _fix.Text = _hotspot.FixLabel;
+        _sound.Show(_stream.SoundOnViewer ? 1 : 0);
+        _note.Text = "";
 
-        _wifi.Visible = hosting;
-        if (hosting)
+        if (streaming)
         {
-            _wifi.Set("1. Join the hotspot", $"{_hotspot.Ssid}\nPassword: {_hotspot.Passphrase}",
-                QrRenderer.WifiPayload(_hotspot.Ssid!, _hotspot.Passphrase!));
+            _instructions.Text = "Drag a window past the edge of your laptop screen to move it to the iPad.";
+            _note.Text = "Tap the picture on the iPad for full screen and sound.";
+            _tablet.ShowMessage("Showing your second screen");
+        }
+        else if (_useHotspot && !hosting)
+        {
+            var failed = _hotspot.State == SoftApState.Failed;
+            _instructions.Text = failed ? _hotspot.Error : "Your laptop is making its own Wi-Fi network. No internet is needed.";
+            _tablet.ShowMessage(failed ? "The hotspot did not start" : "Starting the hotspot...");
+        }
+        else if (hosting && !_joined)
+        {
+            _instructions.Text = "Point the iPad camera at this code and tap Join. No internet is needed.";
+            _note.Text = $"To join by hand, choose {_hotspot.Ssid} in Wi-Fi settings.\nPassword: {_hotspot.Passphrase}";
+            _tablet.ShowCode(QrRenderer.WifiPayload(_hotspot.Ssid!, _hotspot.Passphrase!), _hotspot.Ssid!);
+        }
+        else ShowPageCode(hosting);
+    }
+
+    private void ShowPageCode(bool hosting)
+    {
+        var address = hosting
+            ? NetworkProbe.HotspotAddress
+            : NetworkProbe.Addresses().Where(a => !a.IsVirtual).OrderBy(a => a.Ip.Equals(NetworkProbe.HotspotAddress)).FirstOrDefault()?.Ip;
+        if (address is null)
+        {
+            _instructions.Text = "This laptop is not on Wi-Fi. Choose Laptop hotspot to connect without a network.";
+            _tablet.ShowMessage("No Wi-Fi network");
+            return;
         }
 
-        _page.Visible = address is not null && _hotspot.State != SoftApState.Starting;
-        if (address is not null)
-            _page.Set(hosting ? "2. Open DuoView" : "Open DuoView", $"https://{address}:{_server.Port}", _server.Url(address));
-
-        _hotspotButton.Text = _hotspot.State is SoftApState.Running or SoftApState.Starting
-            ? "Stop hotspot"
-            : "Use laptop hotspot";
-        _fixButton.Visible = _hotspot is { State: SoftApState.Failed, FixUri: not null };
-        _fixButton.Text = _hotspot.FixLabel;
-        ResumeLayout(true);
+        _instructions.Text = hosting
+            ? "Point the iPad camera at this code to open DuoView."
+            : "Point the iPad camera at this code. If the page does not open, as at many schools, choose Laptop hotspot.";
+        _note.Text = "Safari will warn that the connection is not private, because your laptop made its own " +
+                     "certificate. Tap Show Details, then visit this website.";
+        _tablet.ShowCode(_server.Url(address), $"https://{address}:{_server.Port}");
     }
 
     private static void Open(string? uri)
@@ -110,62 +161,32 @@ internal sealed class ConnectWindow : Form
         if (uri is not null) Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true })?.Dispose();
     }
 
-    private static Label NewLabel(float size, FontStyle style = FontStyle.Regular) => new()
+    private static FlowLayoutPanel NewColumn(Rectangle bounds) => new()
     {
-        AutoSize = true,
-        Font = new Font("Segoe UI", size, style),
-        MaximumSize = new Size(560, 0),
-        Margin = new Padding(3, 3, 3, 10)
+        Bounds = bounds,
+        FlowDirection = FlowDirection.TopDown,
+        WrapContents = false
     };
 
-    private static Button NewButton() => new()
+    private static Label NewLabel(Font font, Color color) => new()
     {
         AutoSize = true,
-        Padding = new Padding(10, 4, 10, 4),
-        Margin = new Padding(3, 8, 8, 3)
+        Font = font,
+        ForeColor = color,
+        MaximumSize = new Size(TextWidth, 0),
+        Margin = new Padding(0, 0, 0, 8),
+        UseMnemonic = false
     };
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            _hotspot.Changed -= RefreshSoon;
+            _hotspot.Changed -= OnHotspotChanged;
+            _stream.StreamingChanged -= OnStreamingChanged;
+            _stream.SoundChanged -= RefreshSoon;
             NetworkChange.NetworkAddressChanged -= OnAddressChanged;
         }
         base.Dispose(disposing);
-    }
-
-    private sealed class CodePanel : TableLayoutPanel
-    {
-        private readonly Label _title = NewLabel(11, FontStyle.Bold);
-        private readonly Label _details = NewLabel(10);
-        private readonly PictureBox _code = new() { Size = new Size(250, 250), SizeMode = PictureBoxSizeMode.Zoom };
-        private string? _payload;
-
-        public CodePanel()
-        {
-            AutoSize = true;
-            ColumnCount = 1;
-            Controls.AddRange([_title, _code, _details]);
-        }
-
-        public void Set(string title, string details, string payload)
-        {
-            _title.Text = title;
-            _details.Text = details;
-            if (payload == _payload) return;
-
-            _payload = payload;
-            _code.Image?.Dispose();
-            using var data = new MemoryStream(QrRenderer.Png(payload));
-            using var image = Image.FromStream(data);
-            _code.Image = new Bitmap(image);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) _code.Image?.Dispose();
-            base.Dispose(disposing);
-        }
     }
 }

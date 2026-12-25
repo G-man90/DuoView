@@ -1,4 +1,5 @@
 using DuoView.App;
+using DuoView.Audio;
 using DuoView.Display;
 using DuoView.Streaming;
 
@@ -24,6 +25,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
 
+        SpeakerMute.Recover();
         using var session = new DisplaySession(new ParsecDriver());
         using var stream = new StreamHost(session);
         var server = new WebServer(stream);
