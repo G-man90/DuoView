@@ -11,6 +11,7 @@ const RETRY_MS = 1500;
 const LOST_AFTER_MS = 4000;
 const MENU_HINT_MS = 4000;
 const RESUME_CHECK_MS = 1500;
+const MAX_STRETCH = 1.08;
 const PAIR_PREFIX = 'pair-';
 
 let key = '';
@@ -172,14 +173,24 @@ function play(player) {
   });
 }
 
-/** Where the picture sits on the page, since it may have black bars beside it. */
+/** Where the picture sits on the page. Thin black bars are stretched away; wide ones stay. */
 function picture() {
-  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  let x = video.clientWidth / video.videoWidth;
+  let y = video.clientHeight / video.videoHeight;
+  const fills = Math.max(x, y) <= Math.min(x, y) * MAX_STRETCH;
+  if (!fills) x = y = Math.min(x, y);
   return {
-    scale,
-    left: (video.clientWidth - video.videoWidth * scale) / 2,
-    top: (video.clientHeight - video.videoHeight * scale) / 2
+    fills,
+    scaleX: x,
+    scaleY: y,
+    left: (video.clientWidth - video.videoWidth * x) / 2,
+    top: (video.clientHeight - video.videoHeight * y) / 2
   };
+}
+
+function fitPicture() {
+  if (video.videoWidth) video.style.objectFit = picture().fills ? 'fill' : 'contain';
+  drawCursor();
 }
 
 /** Sends fingers to the laptop, as positions from 0 to 1 across the picture. */
@@ -187,12 +198,12 @@ function sendTouches(fingers) {
   const [, kind, point] = fingers.at(-1);
   lastTouch = `Touch ${kind} at ${point.x.toFixed(0)}, ${point.y.toFixed(0)} of ${innerWidth} x ${innerHeight}`;
   if (host.touch === false || control?.readyState !== 'open' || !video.videoWidth) return;
-  const { scale, left, top } = picture();
+  const { scaleX, scaleY, left, top } = picture();
   control.send(JSON.stringify(fingers.map(([finger, kind, point]) => [
     finger,
     kind,
-    (point.x - left) / (video.videoWidth * scale),
-    (point.y - top) / (video.videoHeight * scale)
+    (point.x - left) / (video.videoWidth * scaleX),
+    (point.y - top) / (video.videoHeight * scaleY)
   ])));
 }
 
@@ -206,10 +217,10 @@ function drawCursor() {
     pointer.dataset.shape = shape.id;
     pointer.src = `data:image/png;base64,${shape.png}`;
   }
-  const { scale, left, top } = picture();
-  const x = left + (cursor.x - shape.x) * scale;
-  const y = top + (cursor.y - shape.y) * scale;
-  pointer.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  const { scaleX, scaleY, left, top } = picture();
+  const x = left + (cursor.x - shape.x) * scaleX;
+  const y = top + (cursor.y - shape.y) * scaleY;
+  pointer.style.transform = `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})`;
 }
 
 function showSwitches() {
@@ -453,8 +464,8 @@ document.addEventListener('pointerup', () => {
   // Safari closes full screen on a swipe down, and pages cannot stop it. The next touch restores it.
   if (wantFull && !isFull()) enterFull();
 });
-window.addEventListener('resize', drawCursor);
-video.addEventListener('resize', drawCursor);
+window.addEventListener('resize', fitPicture);
+video.addEventListener('resize', fitPicture);
 document.addEventListener('visibilitychange', resume);
 window.addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
 window.addEventListener('online', resume);
