@@ -1,6 +1,6 @@
 'use strict';
 
-const EDGE = 48;
+const EDGE = 60;
 const STILL = 12;
 
 /** Touches that began along the bottom, as iPadOS reported them, until the page reports them on. */
