@@ -8,15 +8,17 @@ namespace DuoView.Video;
 /// <summary>Holds a steady frame rate with a high-resolution timer, without raising the system timer rate.</summary>
 internal sealed class FramePacer : IDisposable
 {
-    private readonly long _interval;
+    private long _interval;
     private readonly WaitHandle _timer;
     private long _next = Stopwatch.GetTimestamp();
+
+    public int Fps { set => _interval = Stopwatch.Frequency / value; }
 
     public FramePacer(int fps)
     {
         const uint highResolution = 0x2, allAccess = 0x1F0003;
 
-        _interval = Stopwatch.Frequency / fps;
+        Fps = fps;
         var handle = CreateWaitableTimerExW(0, null, highResolution, allAccess);
         if (handle == 0) throw new Win32Exception();
         _timer = new EventWaitHandle(false, EventResetMode.AutoReset)

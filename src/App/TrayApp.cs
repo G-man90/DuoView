@@ -48,6 +48,12 @@ internal sealed class TrayApp : ApplicationContext
             _viewerSound,
             _touch,
             new ToolStripSeparator(),
+            NewChoice("Resolution", s => s.Resolution, (s, value) => s with { Resolution = value },
+                ("Large text", Resolution.LargeText), ("Balanced", Resolution.Balanced), ("Sharp", Resolution.Sharp)),
+            NewChoice("Picture quality", s => s.Quality, (s, value) => s with { Quality = value },
+                ("Low", Quality.Low), ("Standard", Quality.Standard), ("High", Quality.High)),
+            NewChoice("Frame rate", s => s.Fps, (s, value) => s with { Fps = value }, ("30 FPS", 30), ("60 FPS", 60)),
+            new ToolStripSeparator(),
             _connect,
             _disconnect,
             new ToolStripMenuItem("Windows display settings", null, (_, _) => OpenDisplaySettings()),
@@ -61,6 +67,25 @@ internal sealed class TrayApp : ApplicationContext
         _icon.DoubleClick += (_, _) => ShowWindow();
         ShowState();
         _ = StartAsync();
+    }
+
+    /// <summary>A submenu that ticks the current choice and saves a new one.</summary>
+    private ToolStripMenuItem NewChoice<T>(
+        string name, Func<StreamSettings, T> current, Func<StreamSettings, T, StreamSettings> pick, params (string Text, T Value)[] choices)
+    {
+        var menu = new ToolStripMenuItem(name);
+        foreach (var (text, value) in choices)
+        {
+            var item = new ToolStripMenuItem(text, null, (_, _) => Task.Run(() =>
+            {
+                var settings = pick(_stream.Settings, value);
+                settings.Save();
+                _stream.Settings = settings;
+            }));
+            menu.DropDownOpening += (_, _) => item.Checked = Equals(current(_stream.Settings), value);
+            menu.DropDownItems.Add(item);
+        }
+        return menu;
     }
 
     public void Open() => _ui.Post(_ => ShowWindow(), null);

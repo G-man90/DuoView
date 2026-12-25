@@ -5,8 +5,9 @@ or the laptop's own hotspot. No internet, cloud or accounts.
 
 ## Status
 
-Phase 5 of 6: the virtual monitor streams to paired iPads with the mouse pointer,
-real touch and, if you want, sound. It reconnects by itself.
+All six planned phases are built: a virtual monitor that streams to paired iPads
+with the mouse pointer, real touch and, if you want, sound. It reconnects by itself
+and adapts to the network.
 
 ## Requirements
 
@@ -66,6 +67,10 @@ floating button. It does not affect the laptop's own touchscreen.
 
 Windows does not let DuoView control apps that run as administrator.
 
+iPadOS keeps the bottom edge for its own swipes, where the Windows taskbar also
+is. Short taps there reach the taskbar, while a swipe up from it belongs to the
+iPad. An app that fills the screen covers the taskbar, as it does on any monitor.
+
 ## Sound
 
 One click picks where sound plays: in the DuoView window, in the tray menu, or on
@@ -92,17 +97,34 @@ stop trusting it, remove the DuoView profile in the iPad's Settings.
 A local pipe lets programs you run read DuoView's state and switch touch and
 sound: [docs/control.md](docs/control.md).
 
+## Picture settings
+
+Right-click the tray icon. Choices apply at once and are remembered.
+
+| Setting | Choices |
+|---|---|
+| Resolution | Large text, **Balanced** or Sharp. On an iPad Air 3: 1112 x 834, 1440 x 1080 or 2224 x 1668 |
+| Picture quality | Low (4 Mbps), **Standard** (8 Mbps) or High (16 Mbps) |
+| Frame rate | 30 or **60 FPS** |
+
+Quality is a ceiling. When the network loses data or falls behind, DuoView sends
+less, then fewer frames below 4 Mbps, and climbs back once it is clear. **Stats**
+on the iPad shows the current limit.
+
 ## Performance
 
-Measured with headless Chrome on the same laptop (i7-7600U, HD 620), 1440 x 1080,
-constant scrolling. Network time to a real iPad is not included.
+Measured on the laptop (i7-7600U, HD 620) with Quick Sync, 1440 x 1080, 8 Mbps.
+Headless Chrome on the same processor stood in for the iPad, so its Wi-Fi and
+screen are not included.
 
-| Target | Received | DuoView CPU | Drawn to displayed, median |
+| Frame rate | Small moving area | DuoView CPU | Memory |
 |---|---|---|---|
-| 30 FPS | 30 FPS | 5-7% | 69 ms |
-| 60 FPS | 28-40 FPS | 6-8% | 61 ms |
+| 30 FPS | 30 FPS received | 5% | 175 MB |
+| 60 FPS | 59 FPS received | 6% | 175 MB |
 
-30 FPS is the default. The browser shared the same processor during these runs.
+With the whole screen scrolling, this laptop drew and received about 28 FPS at
+either setting, 64 ms (60 FPS) to 74 ms (30 FPS) from drawing to display. Encoding
+one frame takes 12 to 18 ms. The delay on a real iPad has not been measured.
 
 ## Layout
 

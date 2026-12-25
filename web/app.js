@@ -26,6 +26,7 @@ let wantFull = false;
 let host = {};
 let previous = null;
 let lastHeard = 0;
+let lastTouch = 'No touch yet';
 let cursor = null;
 let shapes = new Map();
 
@@ -119,6 +120,7 @@ async function connect(takeOver) {
       } else if (message.type === 'stats') {
         host = message;
         showSwitches();
+        measure(channel);
       }
     };
   };
@@ -181,6 +183,8 @@ function picture() {
 
 /** Sends fingers to the laptop, as positions from 0 to 1 across the picture. */
 function sendTouches(fingers) {
+  const [, kind, point] = fingers.at(-1);
+  lastTouch = `Touch ${kind} at ${point.x.toFixed(0)}, ${point.y.toFixed(0)} of ${innerWidth} x ${innerHeight}`;
   if (host.touch === false || control?.readyState !== 'open' || !video.videoWidth) return;
   const { scale, left, top } = picture();
   control.send(JSON.stringify(fingers.map(([finger, kind, point]) => [
@@ -307,34 +311,40 @@ function checkConnection() {
   if (performance.now() - lastHeard > LOST_AFTER_MS) retry('Connection lost. Reconnecting…');
 }
 
-async function measure() {
-  if (!peer || $('stats').hidden) return;
+/** Runs each time the laptop reports, and tells it how the network did. */
+async function measure(channel) {
+  const connection = peer;
+  const { at } = host;
   let inbound = null;
   let roundTrip = 0;
-  for (const report of (await peer.getStats()).values()) {
+  for (const report of (await connection.getStats()).values()) {
     if (report.type === 'inbound-rtp' && report.kind === 'video') inbound = report;
     if (report.type === 'candidate-pair' && report.nominated && report.currentRoundTripTime !== undefined) {
       roundTrip = report.currentRoundTripTime * 1000;
     }
   }
-  if (!inbound) return;
+  if (!inbound || connection !== peer) return;
 
   if (previous) {
     const seconds = (inbound.timestamp - previous.timestamp) / 1000;
     const delta = (name) => (inbound[name] || 0) - (previous[name] || 0);
+    if (channel.readyState === 'open') {
+      channel.send(JSON.stringify({ at, lost: delta('packetsLost'), received: delta('packetsReceived') }));
+    }
     const average = (total, count) => (delta(count) > 0 ? delta(total) / delta(count) * 1000 : 0);
     const buffer = average('jitterBufferDelay', 'jitterBufferEmittedCount');
     const decode = average('totalDecodeTime', 'framesDecoded');
     const latency = (host.encodeMs || 0) + roundTrip / 2 + buffer + decode;
 
-    $('stats').textContent = [
+    if (!$('stats').hidden) $('stats').textContent = [
       `${video.videoWidth} x ${video.videoHeight}`,
       `${(delta('framesDecoded') / seconds).toFixed(0)} FPS`,
-      `${(delta('bytesReceived') * 8 / seconds / 1e6).toFixed(1)} Mbps`,
+      `${(delta('bytesReceived') * 8 / seconds / 1e6).toFixed(1)} of ${host.maxMbps} Mbps`,
       `~${latency.toFixed(0)} ms latency`,
       `  encode ${(host.encodeMs || 0).toFixed(0)}  network ${(roundTrip / 2).toFixed(0)}  buffer ${buffer.toFixed(0)}  decode ${decode.toFixed(0)}`,
       `${delta('packetsLost')} lost, ${delta('framesDropped')} dropped`,
       host.encoder || '',
+      lastTouch,
       wakeLock && !wakeLock.released ? 'Screen stays awake' : 'Screen may lock: touch it once'
     ].join('\n');
   }
@@ -417,7 +427,6 @@ $('close-guide').addEventListener('click', () => { $('guide').hidden = true; });
 
 $('toggle-stats').addEventListener('click', () => {
   $('stats').hidden = !$('stats').hidden;
-  previous = null;
 });
 
 // The touch that closes the menu must not also click on the laptop.
@@ -441,10 +450,7 @@ document.addEventListener('visibilitychange', resume);
 window.addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
 window.addEventListener('online', resume);
 window.addEventListener('hashchange', () => location.reload());
-setInterval(() => {
-  checkConnection();
-  measure();
-}, 1000);
+setInterval(checkConnection, 1000);
 
 $('full').hidden = $('open-guide').hidden = Boolean(onHomeScreen);
 openPage();

@@ -10,8 +10,8 @@ internal sealed class DisplaySession(IVirtualDisplayDriver driver) : IDisposable
     private IVirtualMonitor? _monitor;
     private bool _disposed;
 
-    public Size ClientScreen { get; set; } = new(2224, 1668);
-    public long MaxPixels { get; set; } = 1_900_000;
+    public Size ClientScreen { get; private set; } = new(2224, 1668);
+    public long MaxPixels { get; private set; } = 1_900_000;
 
     public bool IsDriverInstalled => driver.IsInstalled;
 
@@ -44,13 +44,19 @@ internal sealed class DisplaySession(IVirtualDisplayDriver driver) : IDisposable
     }
 
     /// <summary>Changes the resolution to suit another screen, if a better one is available.</summary>
-    public void FitTo(Size screen)
+    public void FitTo(Size screen) => Fit(screen, null);
+
+    /// <summary>Allows a sharper or coarser resolution for the same screen.</summary>
+    public void SetMaxPixels(long maxPixels) => Fit(null, maxPixels);
+
+    private void Fit(Size? screen, long? maxPixels)
     {
         lock (_gate)
         {
-            ClientScreen = screen;
+            ClientScreen = screen ?? ClientScreen;
+            MaxPixels = maxPixels ?? MaxPixels;
             if (_monitor?.DeviceName is not { } device) return;
-            var best = DisplayMode.Closest(DisplaySettings.Modes(device), screen, MaxPixels, MaxHz);
+            var best = DisplayMode.Closest(DisplaySettings.Modes(device), ClientScreen, MaxPixels, MaxHz);
             if (best is { } mode && DisplaySettings.Bounds(device)?.Size != new Size(mode.Width, mode.Height))
                 Arrange(_monitor);
         }

@@ -23,7 +23,8 @@ internal sealed class H264Encoder : IDisposable
     private readonly CodecSettings _settings;
     private readonly ID3D11Texture2D? _readback;
     private readonly ID3D11Device _device;
-    private readonly int _width, _height, _fps;
+    private readonly int _width, _height;
+    private int _fps;
     private byte[] _output = new byte[256 * 1024];
 
     public string Name { get; }
@@ -78,9 +79,7 @@ internal sealed class H264Encoder : IDisposable
                     ResourceUsage.Staging, CpuAccessFlags.Read));
             }
 
-            Configure(bitrate);
-            _transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
-            _transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
+            Start(bitrate);
         }
         catch
         {
@@ -89,13 +88,31 @@ internal sealed class H264Encoder : IDisposable
         }
     }
 
-    private void Configure(int bitrate)
+    /// <summary>
+    /// Restarts in place, which takes about one frame and makes the next one a keyframe.
+    /// Quick Sync accepts a new bitrate while running but ignores it.
+    /// </summary>
+    public void Reconfigure(int fps, int bitrate)
+    {
+        _transform.ProcessMessage(TMessageType.MessageNotifyEndOfStream, 0);
+        _transform.ProcessMessage(TMessageType.MessageCommandDrain, 0);
+        WaitFor(MediaEventTypes.TransformDrainComplete);
+        _transform.ProcessMessage(TMessageType.MessageNotifyEndStreaming, 0);
+        _transform.SetInputType(0, null, 0);
+        _transform.SetOutputType(0, null, 0);
+        _fps = fps;
+        Start(bitrate);
+    }
+
+    private void Start(int bitrate)
     {
         _settings.Set(CodecSettings.RateControlMode, ConstantBitRate);
         _settings.Set(CodecSettings.LowLatency, true);
         _settings.Set(CodecSettings.BFrames, 0u);
         _settings.Set(CodecSettings.GopSize, uint.MaxValue);
-        SetBitrate(bitrate);
+        _settings.Set(CodecSettings.MeanBitRate, (uint)bitrate);
+        _settings.Set(CodecSettings.MaxBitRate, (uint)bitrate);
+        _settings.Set(CodecSettings.BufferSize, (uint)(bitrate / 4));
 
         using var output = NewType(VideoFormatGuids.H264);
         output.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)bitrate);
@@ -107,6 +124,8 @@ internal sealed class H264Encoder : IDisposable
 
         _settings.Set(CodecSettings.LowLatency, true);
         _settings.Set(CodecSettings.GopSize, uint.MaxValue);
+        _transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
+        _transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
     }
 
     private IMFMediaType NewType(Guid format)
@@ -126,13 +145,6 @@ internal sealed class H264Encoder : IDisposable
     }
 
     private static ulong Pack(int high, int low) => ((ulong)(uint)high << 32) | (uint)low;
-
-    public void SetBitrate(int bitrate)
-    {
-        _settings.Set(CodecSettings.MeanBitRate, (uint)bitrate);
-        _settings.Set(CodecSettings.MaxBitRate, (uint)bitrate);
-        _settings.Set(CodecSettings.BufferSize, (uint)(bitrate / 4));
-    }
 
     /// <summary>Encodes one frame and returns Annex B data, valid until the next call.</summary>
     public ReadOnlySpan<byte> Encode(ID3D11Texture2D frame, TimeSpan time, bool keyframe)

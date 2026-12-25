@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using DuoView.Audio;
 using DuoView.Display;
@@ -12,6 +13,8 @@ namespace DuoView.Streaming;
 /// </summary>
 internal sealed class StreamHost : IDisposable
 {
+    private const int MinPackets = 100;
+
     private readonly DisplaySession _display;
     private readonly System.Threading.Timer _statsTimer, _absence;
     private readonly SemaphoreSlim _offers = new(1);
@@ -21,18 +24,36 @@ internal sealed class StreamHost : IDisposable
     private CursorTracker? _cursor;
     private SoundRelay? _sound;
     private TouchInput? _touch;
+    private StreamSettings _settings;
+    private BitrateControl _bitrate;
     private string? _page;
     private bool _soundOnViewer, _enabled = true, _touchEnabled = true;
     private bool _disposed;
 
-    public int Fps { get; init; } = 30;
-    public int Bitrate { get; init; } = 8_000_000;
     public bool SoftwareEncoder { get; init; }
 
     /// <summary>Long enough to use another iPad app without Windows moving every window back.</summary>
     public TimeSpan Linger { get; init; } = TimeSpan.FromMinutes(2);
 
     public bool IsStreaming { get { lock (_gate) return _pipeline is not null; } }
+
+    /// <summary>Resolution, quality and frame rate. A change applies while streaming.</summary>
+    public StreamSettings Settings
+    {
+        get { lock (_gate) return _settings; }
+        set
+        {
+            lock (_gate)
+            {
+                if (_settings == value) return;
+                _settings = value;
+                _bitrate = new BitrateControl(value.MaxRate);
+                _pipeline?.Change(_bitrate.Current);
+            }
+            _display.SetMaxPixels(value.MaxPixels);
+            Changed?.Invoke();
+        }
+    }
 
     /// <summary>Whether sound plays on the viewer. Without a viewer it always plays on the laptop.</summary>
     public bool SoundOnViewer
@@ -84,12 +105,13 @@ internal sealed class StreamHost : IDisposable
         }
     }
 
-    /// <summary>Raised when streaming, sound, touch or <see cref="Enabled"/> changes.</summary>
+    /// <summary>Raised when streaming, settings, sound, touch or <see cref="Enabled"/> changes.</summary>
     public event Action? Changed;
 
-    public StreamHost(DisplaySession display)
+    public StreamHost(DisplaySession display, StreamSettings settings)
     {
-        _display = display;
+        (_display, _settings, _bitrate) = (display, settings, new BitrateControl(settings.MaxRate));
+        _display.SetMaxPixels(settings.MaxPixels);
         _display.Disconnected += CloseViewer;
         _statsTimer = new System.Threading.Timer(_ => SendStats(), null, 1000, 1000);
         _absence = new System.Threading.Timer(_ => { if (!IsStreaming) _display.Disconnect(); });
@@ -127,7 +149,7 @@ internal sealed class StreamHost : IDisposable
     {
         var viewer = new ViewerConnection();
         viewer.StateChanged += state => OnState(viewer, state);
-        viewer.MessageReceived += message => _touch?.Handle(message);
+        viewer.MessageReceived += message => OnMessage(viewer, message);
         viewer.KeyframeRequested += () => _pipeline?.RequestKeyframe();
 
         lock (_gate)
@@ -160,7 +182,9 @@ internal sealed class StreamHost : IDisposable
             if (viewer != _viewer) return;
             if (state == Rtc.PeerState.Connected && _pipeline is null)
             {
-                _pipeline = new VideoPipeline(() => _display.DeviceName, Fps, Bitrate, SoftwareEncoder, viewer.SendFrame);
+                _bitrate = new BitrateControl(_settings.MaxRate);
+                _pipeline = new VideoPipeline(
+                    () => _display.DeviceName, _bitrate.Current, SoftwareEncoder, viewer.SendFrame);
                 _cursor = new CursorTracker(() => _display.DeviceName, viewer.SendCursor, shape => SendShape(viewer, shape));
                 UpdateTouch();
                 UpdateSound();
@@ -173,6 +197,39 @@ internal sealed class StreamHost : IDisposable
         if (state == Rtc.PeerState.Connected) Changed?.Invoke();
         else if (state == Rtc.PeerState.Disconnected) StopPipeline();
         else CloseViewer();
+    }
+
+    private void OnMessage(ViewerConnection viewer, string message)
+    {
+        if (message.StartsWith('{')) OnReport(viewer, message);
+        else _touch?.Handle(message);
+    }
+
+    /// <summary>The viewer answers each stats message with how the network did, as {at, lost, received}.</summary>
+    private void OnReport(ViewerConnection viewer, string message)
+    {
+        double loss, delay;
+        try
+        {
+            using var json = JsonDocument.Parse(message);
+            var report = json.RootElement;
+            var lost = Math.Max(0, report.GetProperty("lost").GetDouble());
+            var packets = lost + report.GetProperty("received").GetDouble();
+            // A still picture sends so little that one lost packet says nothing about the network.
+            loss = packets < MinPackets ? 0 : lost / packets;
+            delay = Stopwatch.GetElapsedTime(report.GetProperty("at").GetInt64()).TotalMilliseconds;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (viewer != _viewer || _pipeline is null) return;
+            _bitrate.Report(loss, delay);
+            _pipeline.Change(_bitrate.Current);
+        }
     }
 
     private void UpdateSound()
@@ -215,6 +272,8 @@ internal sealed class StreamHost : IDisposable
             _viewer.SendControl(JsonSerializer.Serialize(new
             {
                 type = "stats",
+                at = Stopwatch.GetTimestamp(),
+                maxMbps = Math.Round(_bitrate.Current.Bitrate / 1e6, 1),
                 frames = stats.Frames,
                 encodeMs = Math.Round(stats.EncodeMs, 1),
                 encoder = stats.Encoder,

@@ -1,11 +1,15 @@
 'use strict';
 
+const EDGE = 48;
+const STILL = 12;
+
 /**
  * Reports every finger on the surface, so Windows can treat them as its own.
  * Calls send([[finger, 'down' | 'move' | 'up' | 'cancel', point], ...]).
  */
 function watchTouches(surface, send) {
   const fingers = new Map();
+  const starts = new Map();
   const moved = new Set();
   let frame = 0;
 
@@ -24,6 +28,7 @@ function watchTouches(surface, send) {
     surface.setPointerCapture(event.pointerId);
     const point = { x: event.clientX, y: event.clientY };
     fingers.set(event.pointerId, point);
+    starts.set(event.pointerId, point);
     flush([event.pointerId, 'down', point]);
   });
 
@@ -34,11 +39,18 @@ function watchTouches(surface, send) {
     if (!frame) frame = requestAnimationFrame(() => flush());
   });
 
+  /** iPadOS cancels taps along the bottom, where its dock and the Windows taskbar both are. */
+  function isEdgeTap(id, point) {
+    const start = starts.get(id);
+    return start.y > innerHeight - EDGE && Math.hypot(point.x - start.x, point.y - start.y) < STILL;
+  }
+
   const lift = (kind) => (event) => {
     const point = fingers.get(event.pointerId);
     if (!point) return;
-    flush([event.pointerId, kind, point]);
+    flush([event.pointerId, kind === 'cancel' && isEdgeTap(event.pointerId, point) ? 'up' : kind, point]);
     fingers.delete(event.pointerId);
+    starts.delete(event.pointerId);
   };
   surface.addEventListener('pointerup', lift('up'));
   surface.addEventListener('pointercancel', lift('cancel'));
@@ -53,5 +65,6 @@ function watchTouches(surface, send) {
     if (document.visibilityState === 'visible' || !fingers.size) return;
     flush(...[...fingers].map(([id, point]) => [id, 'cancel', point]));
     fingers.clear();
+    starts.clear();
   });
 }

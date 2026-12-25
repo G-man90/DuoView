@@ -25,7 +25,7 @@ internal static class Program
         File.WriteAllText(AppFolder.PathOf("path.txt"), Environment.ProcessPath);
 
         using var session = new DisplaySession(new ParsecDriver());
-        using var stream = new StreamHost(session);
+        using var stream = new StreamHost(session, StreamSettings.Load());
         var pairing = new Pairing();
         var server = new WebServer(stream, pairing);
         using var app = new TrayApp(session, stream, server, pairing);
